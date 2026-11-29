@@ -267,7 +267,13 @@ Pada 29 November malam, swap 30 detik di 1312×738 tetap mati setelah klip 1 dar
 - **[V]** dari `comfy/model_management.py:1651` dan `comfy/ops.py` (v0.43.2): di Linux tanpa swap, bobot model yang tidak muat di VRAM di-pin di RAM sampai `min(90%, RAM − 16 GB)`, yaitu ±37 GB dari 53 GB. Sebagai pembanding, batasnya 40% di Windows, tempat penulis menguji.
 - **[V]** Opsi `--fast-disk` membaca bobot lewat page cache tanpa pin.
 - `start.sh` sekarang memakainya otomatis di bawah 64 GB RAM, dan mencatat cara setiap service berhenti, misalnya SIGKILL.
-- **[S]** Penyebabnya OOM. **[B]** Belum dicek apakah ini cukup untuk klip 2 dan seterusnya, dan seberapa jauh kecepatannya berubah. |
+- **[S]** Penyebabnya OOM. **[B]** Belum dicek apakah ini cukup untuk klip 2 dan seterusnya, dan seberapa jauh kecepatannya berubah.
+
+Pada 30 November dini hari, run berikutnya dengan `--fast-disk` mati setelah klip 5 dari 7.
+- **[V]** Wrapper mencatat SIGKILL, dan grafik RAM naik terus sampai 53 GB.
+- **[V]** Dari `comfy_execution/caching.py` dan `execution.py`: cache "RAM pressure" mengisi RAM sampai sisa 10% (±5 GB). Setelah itu ia membuang entri **terbesar** lebih dulu, yaitu frame seluruh part. Klip berikutnya lalu memuat frame itu lagi, karena node yang tidak ada di cache dijalankan ulang (`graph.py:146`).
+- **[S]** Lonjakan saat memuat ulang lebih besar dari sisa 5 GB itu.
+- Perbaikannya, di bawah 64 GB RAM: `--cache-ram 16`, plus `logs/memory.log` yang mencatat RAM setiap 10 detik. |
 | #45 | `select: 'largest'` ditolak | Terverifikasi, lihat bagian 6. Pin 1.0.0 menyelesaikannya |
 | #46 | gagal kalau video tidak ada audionya | Kode sudah menangani sejak 25 Oktober (`H3SoundtrackOrSilence`). Issue ini tanggal 2 November dan tanpa log, jadi penyebabnya tidak bisa dipastikan. Kemungkinan pack-nya versi lama **[S]** |
 | #51 | setup check melaporkan `bbox\face_yolov8m.pt` hilang | Setup check sudah menyamakan `\` dan `/`, jadi pesan ini **bukan** disebabkan backslash. Penyebabnya: daftar detektor FaceRefine tidak memuat file itu, kemungkinan karena Subpack tidak terpasang atau file tidak ada di `models/ultralytics/bbox` **[S]** |

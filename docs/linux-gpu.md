@@ -33,6 +33,7 @@ Everything listens on loopback only. You reach the app through an SSH tunnel, or
 | `TUNNEL` | | `start.sh`: `cloudflared` for a public quick-tunnel address |
 | `COMFYUI_ARGS` | | `start.sh`: extra ComfyUI flags, such as `--lowvram` |
 | `FAST_DISK` | `auto` | `start.sh`: `auto` starts ComfyUI with `--fast-disk` below 64 GB of RAM; `1` always, `0` never |
+| `CACHE_RAM` | `auto` | `start.sh`: GB of RAM ComfyUI's cache keeps free (`--cache-ram`); `auto` is 16 below 64 GB of RAM, ComfyUI's own 10% above |
 
 ## What setup.sh installs
 
@@ -68,6 +69,8 @@ Open `notebooks/openjutsu_colab.ipynb` in Colab: upload the file (*File → Uplo
   - ComfyUI holds every frame of the part as float32: about 36 GB a minute at 1080p as it is.
   - Swaps and checks now load the video at the size the job works at: the canvas, or 1008 px for Check mask. That is about 17 GB a minute for 1080p at 736p, or 10 GB for Check mask. Fix faces and Fix colours load it as it is.
   - Model weights that do not fit in VRAM are pinned in RAM by default, up to `min(90%, RAM - 16 GB)` on Linux without swap: about 37 GB on an L4 runtime, which with the frames ended ComfyUI after the first clip. Below 64 GB of RAM, `start.sh` therefore starts ComfyUI with `--fast-disk`, which reads those weights through the page cache instead; the kernel can always take that back. The log says `Model storage policy: fast_disk=True` for each model.
+  - ComfyUI's RAM pressure cache keeps every node's output until available RAM falls under its headroom, 10% of RAM by default (about 5 GB on L4), then frees the biggest first: in a swap, the whole part's frames, which the next clip loads again in one go. Twice that ended ComfyUI at the start of a clip, so below 64 GB `start.sh` keeps 16 GB free instead (`--cache-ram 16`).
+  - `logs/memory.log` records available RAM, process memory, page cache and pinned memory every 10 s (`scripts/linux/memory.sh`); cell 4 shows the latest line, and the last two minutes when a service stops.
   - `start.sh` writes how each service ended at the end of its log (`[start.sh] comfyui was ended by signal SIGKILL …`), and cell 4 says when the kernel's out-of-memory killer ended a process.
   - When a long part still ends ComfyUI (the page then reports that it cannot reach ComfyUI), use a shorter **Part to use**, then run cell 3 to start ComfyUI again.
 - **Progress through the tunnel comes every 3 s.** Cloudflare's [quick-tunnel limitations](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/do-more-with-tunnels/trycloudflare/) say quick tunnels do not support Server-Sent Events. Measured with cloudflared 2026.11.2: an event every 2 s for 20 s arrived all at once when the stream ended, and a stream silent for 2 minutes was cut with nothing delivered. So the page also polls `GET /api/jobs/<id>`, and the app, which reads the proxy's event stream on this side of the tunnel, returns the latest node, step and mask preview with it (`lib/live.ts`).

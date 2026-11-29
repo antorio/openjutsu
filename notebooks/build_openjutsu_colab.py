@@ -195,10 +195,13 @@ def oom_kills():
     return None
 
 
-def last_line(name):
-    with open(f"{LOGS}/{name}.log", errors="replace") as log:
-        lines = log.read()[-4000:].replace("\r", "\n").strip().splitlines()
-    return lines[-1] if lines else ""
+def last_lines(name, count=1):
+    try:
+        with open(f"{LOGS}/{name}.log", errors="replace") as log:
+            lines = log.read()[-8000:].replace("\r", "\n").strip().splitlines()
+    except OSError:
+        return []
+    return lines[-count:]
 
 
 try:
@@ -206,11 +209,17 @@ try:
         stopped = [name for name in ("comfyui", "proxy", "app", "tunnel") if not alive(name)]
         clear_output(wait=True)
         print(f"Openjutsu: {address}  (user: openjutsu)")
-        print(time.strftime("%H:%M:%S"), "ComfyUI:", last_line("comfyui")[:200])
+        print(time.strftime("%H:%M:%S"), "ComfyUI:", "".join(last_lines("comfyui"))[:200])
+        for line in last_lines("memory"):
+            print("RAM at", line)
         if stopped:
             for name in stopped:
                 print(f"\n{name} stopped. The end of {LOGS}/{name}.log:\n")
                 print(open(f"{LOGS}/{name}.log", errors="replace").read()[-3000:])
+            memory = last_lines("memory", 12)
+            if memory:
+                print("\nRAM over the last two minutes (logs/memory.log):")
+                print("\n".join(memory))
             kills = oom_kills()
             if kills:
                 print(f"The kernel's out-of-memory killer has ended {kills} process(es) in this runtime: RAM ran out.")

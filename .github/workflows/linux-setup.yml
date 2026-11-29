@@ -64,6 +64,9 @@ jobs:
           log="$OPENJUTSU_HOME/logs/comfyui.log"
           sed -n '/Import times for custom nodes/,/^$/p' "$log"
           if grep -n "IMPORT FAILED" "$log"; then exit 1; fi
+          sleep 11
+          cat "$OPENJUTSU_HOME/logs/memory.log"
+          test -s "$OPENJUTSU_HOME/logs/memory.log"
 
       - name: Check every mode through the tunnel
         env:

@@ -13,7 +13,8 @@
 #     app keeps each polled job's latest progress from the proxy's event stream (lib/live.ts).
 #
 # Settings (environment variables): OPENJUTSU_HOME, COMFYUI_DIR and PYTHON as for setup.sh; OPENJUTSU_PASSWORD;
-# TUNNEL=cloudflared; COMFYUI_ARGS for extra ComfyUI flags (for example --lowvram); FAST_DISK=auto|1|0 (see below).
+# TUNNEL=cloudflared; COMFYUI_ARGS for extra ComfyUI flags (for example --lowvram); FAST_DISK=auto|1|0 and
+# CACHE_RAM=auto|<GB> (see below).
 set -euo pipefail
 
 REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -22,6 +23,7 @@ COMFYUI_DIR="${COMFYUI_DIR:-$OPENJUTSU_HOME/ComfyUI}"
 PYTHON="${PYTHON:-python3}"
 TUNNEL="${TUNNEL:-}"
 FAST_DISK="${FAST_DISK:-auto}"
+CACHE_RAM="${CACHE_RAM:-auto}"
 CLOUDFLARED_VERSION=2026.11.2
 LOGS="$OPENJUTSU_HOME/logs"
 mkdir -p "$LOGS"
@@ -67,7 +69,7 @@ wait_http() {
 
 if [[ ${1:-} == stop ]]; then
   stopped=0
-  for name in tunnel app proxy comfyui; do
+  for name in tunnel app proxy comfyui memory; do
     if running "$name"; then
       pid=$(cat "$LOGS/$name.pid")
       kill -- "-$pid" 2>/dev/null || kill "$pid" 2>/dev/null || true
@@ -97,6 +99,24 @@ if [[ $FAST_DISK == 1 || ($FAST_DISK == auto && $ram_gb -lt 64) ]] && [[ " ${COM
   echo "ComfyUI reads model weights from disk instead of pinning them in RAM (--fast-disk; ${ram_gb} GB of RAM)."
   comfyui_args+=(--fast-disk)
 fi
+# ComfyUI's RAM pressure cache keeps every node's output until available RAM falls under its headroom (10% of RAM, about
+# 5 GB on Colab L4), then frees the biggest first (comfy_execution/caching.py). In a swap that is the whole part's frames,
+# which the next clip loads again (several GB at once), and twice ComfyUI was ended at a clip's start. CACHE_RAM=auto keeps
+# 16 GB free below 64 GB of RAM; a number sets the headroom in GB.
+if [[ " ${COMFYUI_ARGS:-} " != *" --cache-"* ]]; then
+  headroom=""
+  if [[ $CACHE_RAM == auto ]]; then
+    ((ram_gb < 64)) && headroom=16
+  elif [[ $CACHE_RAM =~ ^[0-9]+$ ]]; then
+    headroom=$CACHE_RAM
+  fi
+  if [[ -n $headroom ]]; then
+    echo "ComfyUI frees its cache to keep ${headroom} GB of RAM available (--cache-ram ${headroom})."
+    comfyui_args+=(--cache-ram "$headroom")
+  fi
+fi
+# How much RAM is available and what holds it, every 10 s (scripts/linux/memory.sh), to read after a stop.
+launch memory bash "$REPO_DIR/scripts/linux/memory.sh"
 launch comfyui "$PYTHON" "$COMFYUI_DIR/main.py" --listen 127.0.0.1 --port 8188 --disable-auto-launch ${comfyui_args[@]+"${comfyui_args[@]}"}
 # Loading the custom nodes takes a while on the first start.
 wait_http comfyui http://127.0.0.1:8188/queue 600
