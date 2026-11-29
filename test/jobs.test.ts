@@ -243,3 +243,24 @@ test("visual describers are validated before upload and reach swaps and Find peo
     assert.doesNotMatch(workflow, /qwen3vl_8b_int8_convrot/);
   }
 });
+
+test("swap and check videos load at the job's size from the page's source size; post-processing loads them as they are", async () => {
+  type Node = { class_type: string; inputs: Record<string, unknown> };
+  const loaded = async (fields: Record<string, string | File>) => {
+    const response = await post(fields);
+    assert.equal(response.status, 202, JSON.stringify(await response.clone().json()));
+    const workflow = proxy.jobs.get((await response.json()).id)!.workflow as Record<string, Node>;
+    const video = Object.values(workflow).find((node) => node.class_type === "VHS_LoadVideo")!;
+    return [video.inputs.custom_width, video.inputs.custom_height];
+  };
+  const hd = { source_width: "1920", source_height: "1080" };
+  // SIMPLE renders at 480p, so SAM's 1008 px is the largest reader.
+  assert.deepEqual(await loaded({ ...SIMPLE, ...hd, video: mp4(), picture: png() }), [1008, 567]);
+  assert.deepEqual(await loaded({ ...SIMPLE, ...hd, resolution: "736p", video: mp4(), picture: png() }), [1312, 738]);
+  assert.deepEqual(await loaded({ mode: "mask", ...hd, video: mp4() }), [1008, 567]);
+  // Without the page's size, or with one it cannot have read, the export's 0 x 0 stays.
+  assert.deepEqual(await loaded({ ...SIMPLE, video: mp4(), picture: png() }), [0, 0]);
+  assert.deepEqual(await loaded({ ...SIMPLE, source_width: "1920", source_height: "abc", video: mp4(), picture: png() }), [0, 0]);
+  // Fix faces pastes onto the video's own frames.
+  assert.deepEqual(await loaded({ mode: "face", ...hd, style: "photo", seed: "1", clip_seconds: "6", steps: "8", model: "base.safetensors", video: mp4(), picture: png() }), [0, 0]);
+});

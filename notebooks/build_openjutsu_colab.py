@@ -24,6 +24,7 @@ Installs ComfyUI, the custom nodes, the models, comfy-api-proxy and the Openjuts
   - `OPENJUTSU_PASSWORD`, 12 or more characters, for signing in to the app as `openjutsu`. Without it, cell 3 makes a password for this runtime and shows it.
   - `HF_TOKEN`, a Hugging Face read token. From picture needs it, after you accept the licence at [black-forest-labs/flux-3-image-klein-comfy](https://huggingface.co/black-forest-labs/flux-3-image-klein-comfy). When it is set, the other model downloads use it too.
 - **Every new runtime starts empty**, so cell 2 downloads the models again: about 51 GB, plus about 30 GB with From picture.
+- **Long videos use a lot of RAM:** about 17 GB a minute of 1080p at 736p, before the models. If ComfyUI stops on a long part (the app says it cannot reach ComfyUI), use a shorter **Part to use** and run cell 3 again.
 
 **Good to know**
 
@@ -117,7 +118,11 @@ if disk < need:
 
 INSTALL = r'''
 #@title 2. Install
-#@markdown Takes a while on a new runtime: everything is installed and the models are downloaded. Running it again updates to the branch's latest commit and skips what is already there.
+#@markdown Takes a while on a new runtime: everything is installed and the models are downloaded. Running it again updates to the branch's latest commit and skips what is already there; it stops Openjutsu first, so run 3. Start Openjutsu afterwards.
+# The app is rebuilt and ComfyUI's packages may change, so nothing may run on the old files meanwhile.
+if os.path.isfile(f"{REPO_DIR}/scripts/linux/start.sh") and any(alive(name) for name in ("comfyui", "proxy", "app", "tunnel")):
+    print("Stopping Openjutsu while it is updated.")
+    sh("bash", f"{REPO_DIR}/scripts/linux/start.sh", "stop")
 if os.path.isdir(f"{REPO_DIR}/.git"):
     # An earlier run may have used another branch or repository; the build also edits a tracked file.
     sh("git", "-C", REPO_DIR, "remote", "set-url", "origin", REPO)
@@ -144,18 +149,20 @@ import json, secrets
 
 if not os.path.isfile(f"{REPO_DIR}/scripts/linux/start.sh"):
     raise Stop("Run 2. Install first.")
-if alive("app") and os.path.isfile(PASSWORD_FILE):
+saved = json.load(open(PASSWORD_FILE)) if os.path.isfile(PASSWORD_FILE) else None
+if alive("app") and saved:
     # The app keeps the password it started with; a new secret takes effect after 5. Stop and this cell.
-    sign_in = json.load(open(PASSWORD_FILE))
+    sign_in = saved
 elif alive("app"):
     raise Stop("Openjutsu is already running with a password this notebook did not save. Run 5. Stop Openjutsu, then this cell.")
 else:
     password = secret("OPENJUTSU_PASSWORD")
     if password and len(password) < 12:
         raise Stop("The OPENJUTSU_PASSWORD secret needs 12 or more characters.")
-    sign_in = {"password": password, "secret": True} if password else {"password": secrets.token_urlsafe(18), "secret": False}
-    with open(os.open(PASSWORD_FILE, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as saved:
-        json.dump(sign_in, saved)
+    # Without a secret, the password made earlier on this runtime stays, so a restart does not change it.
+    sign_in = {"password": password, "secret": True} if password else saved if saved and not saved["secret"] else {"password": secrets.token_urlsafe(18), "secret": False}
+    with open(os.open(PASSWORD_FILE, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as file:
+        json.dump(sign_in, file)
 
 os.environ.update(OPENJUTSU_HOME=HOME, OPENJUTSU_PASSWORD=sign_in["password"], TUNNEL="cloudflared")
 sh("bash", f"{REPO_DIR}/scripts/linux/start.sh")

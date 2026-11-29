@@ -573,6 +573,11 @@ export function Openjutsu() {
     const form = new FormData();
     form.set("mode", kind);
     form.set("video", video.file);
+    // The server loads swap and check videos at the size the job works at, not their own (lib/simple.ts loadSize).
+    if (video.width && video.height) {
+      form.set("source_width", String(video.width));
+      form.set("source_height", String(video.height));
+    }
     if (!whole) {
       form.set("start", part.start.toFixed(2));
       form.set("length", part.length.toFixed(2));

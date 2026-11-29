@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import { clipCount, clipStarts } from "../lib/clips.ts";
 import { nodeDescriber } from "../lib/progress.ts";
-import { MASK_NODES, NODES, canvasSize, isLink, pruneMask, pruneSimple, setSection, type ApiGraph, type SimpleSettings } from "../lib/simple.ts";
+import { MASK_NODES, NODES, SAM_SIZE, canvasSize, isLink, loadSize, pruneMask, pruneSimple, setLoadSize, setSection, type ApiGraph, type SimpleSettings } from "../lib/simple.ts";
 
 const isLinkTo = (g: ApiGraph, value: unknown, type: string) => Array.isArray(value) && g[value[0] as string]?.class_type === type;
 const load = (name: string): ApiGraph => JSON.parse(readFileSync(new URL(`../workflows/${name}.api.json`, import.meta.url), "utf8"));
@@ -44,6 +44,48 @@ test("a custom size crops the source frames to that canvas before anything reads
   assert.equal(pruneSimple(graph, settings(true)).custom_size, undefined);
   assert.deepEqual(canvasSize(640, 360, "736p"), [1312, 736]);
   assert.deepEqual(canvasSize(1080, 1920, "480p"), [480, 864]);
+});
+
+test("videos load at the size the job works at: the canvas, at least SAM's, never above the source", () => {
+  const hd = { width: 1920, height: 1080 };
+  // 736p: the canvas (1312 x 736) is the largest reader; the plan still computes the same canvas from the loaded frames.
+  assert.deepEqual(loadSize(hd, "736p"), { width: 1312, height: 738 });
+  assert.deepEqual(canvasSize(1312, 738, "736p"), canvasSize(1920, 1080, "736p"));
+  // 480p: the canvas is smaller than SAM's 1008 px, so SAM's size wins.
+  assert.deepEqual(loadSize(hd, "480p"), { width: SAM_SIZE, height: 567 });
+  // Portrait sources keep their shape.
+  assert.deepEqual(loadSize({ width: 1080, height: 1920 }, "736p"), { width: 738, height: 1312 });
+  // A check that only tracks loads at SAM's size.
+  assert.deepEqual(loadSize(hd, null), { width: SAM_SIZE, height: 567 });
+  // 4K at 736p loads a ninth of the pixels.
+  assert.deepEqual(loadSize({ width: 3840, height: 2160 }, "736p"), { width: 1312, height: 738 });
+  // A custom canvas covers its centre crop; a tall crop of a wide video needs more than the source's height, so as it is.
+  assert.deepEqual(loadSize(hd, { width: 640, height: 640 }), { width: 1138, height: 640 });
+  assert.equal(loadSize(hd, { width: 736, height: 1312 }), null);
+  // Close to the source or above it: loaded as it is. Unknown size: as it is.
+  assert.equal(loadSize(hd, "1080p"), null);
+  assert.equal(loadSize({ width: 1280, height: 720 }, "736p"), null);
+  assert.equal(loadSize(null, "736p"), null);
+  for (const source of [hd, { width: 1080, height: 1920 }, { width: 3840, height: 2160 }, { width: 1440, height: 1080 }]) {
+    for (const resolution of ["480p", "576p", "736p", "768p", "1080p", null, { width: 512, height: 896 }] as const) {
+      const size = loadSize(source, resolution);
+      if (!size) continue;
+      assert.ok(size.width <= source.width && size.height <= source.height, "never above the source");
+      assert.ok(Math.max(size.width, size.height) >= Math.min(SAM_SIZE, Math.max(source.width, source.height)) || typeof resolution === "object", "never below SAM's size");
+      if (typeof resolution === "string") {
+        const [cw, ch] = canvasSize(source.width, source.height, resolution);
+        assert.ok(size.width >= cw && size.height >= ch, "never below the canvas");
+      }
+    }
+  }
+});
+
+test("the load size goes on VHS's custom width and height; none keeps the export's 0 x 0", () => {
+  const g = structuredClone(graph);
+  setLoadSize(g, NODES.video, null);
+  assert.deepEqual([g[NODES.video].inputs.custom_width, g[NODES.video].inputs.custom_height], [0, 0]);
+  setLoadSize(g, NODES.video, { width: 1312, height: 738 });
+  assert.deepEqual([g[NODES.video].inputs.custom_width, g[NODES.video].inputs.custom_height], [1312, 738]);
 });
 
 test("a part of the video becomes VHS's skip and frame cap; the whole video keeps 0", () => {

@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { Asset, Comfy, COMFY_CLOUD_BASE_URL, NotFound, resolveCredentials, type Job, type Workflow } from "@comfyorg/sdk";
 import { ComfyLow } from "@comfyorg/sdk/low";
-import { MASK_NODES, NODES, cropSource, isLink, pruneMask, pruneSimple, setSection, type ApiGraph, type Margin, type Resolution, type Section, type SimpleSettings } from "./simple.ts";
+import { MASK_NODES, NODES, cropSource, isLink, loadSize, pruneMask, pruneSimple, setLoadSize, setSection, type ApiGraph, type Margin, type Resolution, type Section, type SimpleSettings, type Size } from "./simple.ts";
 import { VIDEO, nodeByTitle, pruneAdvanced, type AdvancedSettings } from "./advanced.ts";
 import { applyDescriber, applyModel, type ModelFiles, type ModelSettings } from "./model.ts";
 import { OBJECT_PICTURE, OBJECT_VIDEO, pruneFit, pruneObject, type ObjectSettings, type PlacementKeyframe } from "./object.ts";
@@ -151,44 +151,49 @@ async function submit(comfy: Comfy, workflow: Workflow) {
   }
 }
 
-export async function submitSimple(video: StoredFile, section: Section, picture: StoredFile, settings: SimpleSettings, model: ModelSettings) {
+// source: the video's width and height as the page read them, to load it at the size the job works at (loadSize).
+export async function submitSimple(video: StoredFile, section: Section, picture: StoredFile, settings: SimpleSettings, model: ModelSettings, source: Size | null = null) {
   const comfy = client();
   const graph = pruneSimple(await loadGraph("simple"), settings);
   applyModel(graph, model);
   setSection(graph, NODES.video, section);
+  setLoadSize(graph, NODES.video, loadSize(source, settings.resolution));
   const workflow = comfy.workflows.fromJson(graph);
   workflow.setInput(NODES.video, "video", upload(comfy, video));
   workflow.setInput(NODES.picture, "image", upload(comfy, picture));
   return submit(comfy, workflow);
 }
 
-export async function submitAdvanced(video: StoredFile, section: Section, pictures: StoredFile[], settings: AdvancedSettings, maxQuality: boolean, model: ModelSettings) {
+export async function submitAdvanced(video: StoredFile, section: Section, pictures: StoredFile[], settings: AdvancedSettings, maxQuality: boolean, model: ModelSettings, source: Size | null = null) {
   const comfy = client();
   const graph = pruneAdvanced(await loadGraph(maxQuality ? "advanced_maxq" : "advanced"), pictures.length, settings);
   applyModel(graph, model);
   setSection(graph, nodeByTitle(graph, VIDEO), section);
+  setLoadSize(graph, nodeByTitle(graph, VIDEO), loadSize(source, settings.resolution));
   const workflow = comfy.workflows.fromJson(graph);
   workflow.setInput(nodeByTitle(graph, VIDEO), "video", upload(comfy, video));
   for (const [i, picture] of pictures.entries()) workflow.setInput(nodeByTitle(graph, `Picture ${i + 1}`), "image", upload(comfy, picture));
   return submit(comfy, workflow);
 }
 
-export async function submitObject(video: StoredFile, section: Section, picture: StoredFile | null, settings: ObjectSettings, model: ModelSettings) {
+export async function submitObject(video: StoredFile, section: Section, picture: StoredFile | null, settings: ObjectSettings, model: ModelSettings, source: Size | null = null) {
   const comfy = client();
   const graph = pruneObject(await loadGraph("object"), !!picture, settings);
   applyModel(graph, model);
   setSection(graph, nodeByTitle(graph, OBJECT_VIDEO), section);
+  setLoadSize(graph, nodeByTitle(graph, OBJECT_VIDEO), loadSize(source, settings.resolution));
   const workflow = comfy.workflows.fromJson(graph);
   workflow.setInput(nodeByTitle(graph, OBJECT_VIDEO), "video", upload(comfy, video));
   if (picture && settings.mode !== "remove") workflow.setInput(nodeByTitle(graph, OBJECT_PICTURE), "image", upload(comfy, picture));
   return submit(comfy, workflow);
 }
 
-export async function submitFit(video: StoredFile, section: Section, placement: PlacementKeyframe[], resolution: Resolution, action = "") {
+export async function submitFit(video: StoredFile, section: Section, placement: PlacementKeyframe[], resolution: Resolution, action = "", source: Size | null = null) {
   const comfy = client();
   const graph = pruneFit(await loadGraph("fit"), placement, action);
   if (typeof resolution === "object") cropSource(graph, nodeByTitle(graph, OBJECT_VIDEO), resolution);
   setSection(graph, nodeByTitle(graph, OBJECT_VIDEO), section);
+  setLoadSize(graph, nodeByTitle(graph, OBJECT_VIDEO), loadSize(source, resolution));
   const workflow = comfy.workflows.fromJson(graph);
   workflow.setInput(nodeByTitle(graph, OBJECT_VIDEO), "video", upload(comfy, video));
   return submit(comfy, workflow);
@@ -215,33 +220,37 @@ export async function submitColor(video: StoredFile, section: Section, settings:
   return submit(comfy, workflow);
 }
 
-export async function submitMask(video: StoredFile, section: Section, hatFix: boolean, margin: Margin, target: string) {
+export async function submitMask(video: StoredFile, section: Section, hatFix: boolean, margin: Margin, target: string, source: Size | null = null) {
   const comfy = client();
   const graph = pruneMask(await loadGraph("mask"), hatFix, margin, target);
   setSection(graph, MASK_NODES.video, section);
+  setLoadSize(graph, MASK_NODES.video, loadSize(source, null));
   const workflow = comfy.workflows.fromJson(graph);
   workflow.setInput(MASK_NODES.video, "video", upload(comfy, video));
   return submit(comfy, workflow);
 }
 
-export async function submitMontage(video: StoredFile, section: Section, pictures: StoredFile[], settings: AdvancedSettings, review: Review | null, model: ModelSettings) {
+// Find people and the montage render must load the same frames: the render checks the saved tracks against them.
+export async function submitMontage(video: StoredFile, section: Section, pictures: StoredFile[], settings: AdvancedSettings, review: Review | null, model: ModelSettings, source: Size | null = null) {
   const comfy = client();
   const graph = pruneMontage(await loadGraph("montage"), pictures.length, settings, review);
   applyModel(graph, model);
   setSection(graph, nodeByTitle(graph, VIDEO), section);
+  setLoadSize(graph, nodeByTitle(graph, VIDEO), loadSize(source, settings.resolution));
   const workflow = comfy.workflows.fromJson(graph);
   workflow.setInput(nodeByTitle(graph, VIDEO), "video", upload(comfy, video));
   for (const [i, picture] of pictures.entries()) workflow.setInput(nodeByTitle(graph, `Picture ${i + 1}`), "image", upload(comfy, picture));
   return submit(comfy, workflow);
 }
 
-export async function submitPeople(video: StoredFile, section: Section, roles: string[], resolution: Resolution, describer?: string) {
+export async function submitPeople(video: StoredFile, section: Section, roles: string[], resolution: Resolution, describer?: string, source: Size | null = null) {
   const comfy = client();
   const graph = await loadGraph("people");
   applyDescriber(graph, describer);
   graph[PEOPLE_NODES.crops].inputs.people = peopleRoles(roles);
   if (typeof resolution === "object") cropSource(graph, PEOPLE_NODES.video, resolution);
   setSection(graph, PEOPLE_NODES.video, section);
+  setLoadSize(graph, PEOPLE_NODES.video, loadSize(source, resolution));
   const workflow = comfy.workflows.fromJson(graph);
   workflow.setInput(PEOPLE_NODES.video, "video", upload(comfy, video));
   return submit(comfy, workflow);

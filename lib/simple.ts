@@ -37,6 +37,32 @@ export function cropSource(graph: ApiGraph, video: string, size: Size) {
   graph.custom_size = { class_type: "ImageScale", inputs: { image: [video, 0], upscale_method: "bilinear", width: size.width, height: size.height, crop: "center" }, _meta: { title: "Custom size (centre crop)" } };
 }
 
+// The long edge SAM 3.1 tracks at: the "SAM video (1008 px)" resize in every swap and check export.
+export const SAM_SIZE = 1008;
+
+// VHS_LoadVideo holds every frame of the part as float32, 12 bytes a pixel: a minute of 1080p is about 36 GB, which ended
+// ComfyUI on a 52 GB Colab runtime. Every reader of the frames in the swap and check exports scales them down anyway (the
+// canvas, SAM's 1008 px, the motion reference, the describer), so load them at the largest of those sizes instead.
+// null: load the video as it is (close to that size already, or the source size is unknown).
+export function loadSize(source: Size | null, resolution: Resolution | null): Size | null {
+  if (!source) return null;
+  const { width, height } = source;
+  let scale: number;
+  if (resolution === null) scale = SAM_SIZE / Math.max(width, height); // a check that only tracks
+  else if (typeof resolution === "object") scale = Math.max(resolution.width / width, resolution.height / height); // covers the centre crop
+  else {
+    const [canvasWidth, canvasHeight] = canvasSize(width, height, resolution);
+    scale = Math.max(canvasWidth / width, canvasHeight / height, SAM_SIZE / Math.max(width, height));
+  }
+  if (scale >= 0.9) return null;
+  return { width: Math.ceil(width * scale), height: Math.ceil(height * scale) };
+}
+
+// VHS scales each batch of frames as it decodes them, before it allocates the whole part.
+export function setLoadSize(graph: ApiGraph, video: string, size: Size | null) {
+  if (size) Object.assign(graph[video].inputs, { custom_width: size.width, custom_height: size.height });
+}
+
 export const CLIP_SECONDS = { min: 2.5, max: 15, default: 6 };
 export const MAX_SEED = 0xffffffff;
 

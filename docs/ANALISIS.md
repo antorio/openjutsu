@@ -254,7 +254,14 @@ Total model inti sekitar 51 GB. From picture menambah sekitar 30 GB, atau sekita
 | # | Isi | Analisis saya |
 | --- | --- | --- |
 | #41 | minta link resmi model | Satu-satunya link di thread: SolarRenderer. CUSTOM_NODES_REPORT bagian 4.2 juga mengakui file H3/Qwen INT8/INT4 dan DMAD belum punya link langsung **[V]** |
-| #44 | MemoryError untuk video 1080p yang panjang | **[V]** Semua `VHS_LoadVideo` memakai `custom_width/height = 0`, jadi video di-decode pada ukuran asli sebagai float32: 1920×1080×3×4 ≈ 24,9 MB per frame, sekitar 36 GB per menit pada 24 fps. Bagian default adalah seluruh video. Usulan di issue itu (set ukuran load ke kanvas) masuk akal tetapi belum saya uji **[B]**. Ini relevan untuk RAM Colab |
+| #44 | MemoryError untuk video 1080p yang panjang | **[V]** Semua `VHS_LoadVideo` memakai `custom_width/height = 0`, jadi video di-decode pada ukuran asli sebagai float32: 1920×1080×3×4 ≈ 24,9 MB per frame, sekitar 36 GB per menit pada 24 fps. Bagian default adalah seluruh video. Pada 29 November, ComfyUI di Colab L4 (RAM 52 GB) mati saat Check mask dengan video 1080p berdurasi ±1 menit. App dan proxy tetap hidup.
+
+**Sudah ditangani:** `loadSize` di `lib/simple.ts` membuat swap dan cek memuat video di ukuran terbesar yang masih dipakai, yaitu kanvas, minimal 1008 px untuk SAM, dan tidak pernah lebih besar dari aslinya.
+- Untuk 1080p → 736p, ukuran muatnya 1312×738, sekitar 17 GB per menit.
+- Untuk Check mask, ukurannya 1008×567, sekitar 10 GB per menit.
+- **[V]** dari source VHS `115de7a`: frame diperkecil per batch sebelum array penuh dibuat.
+- **[B]** Apakah satu menit penuh muat di 52 GB, dengan model dan mask ditambahkan, belum diukur.
+- Fix faces dan Fix colours tetap dimuat di ukuran asli. |
 | #45 | `select: 'largest'` ditolak | Terverifikasi, lihat bagian 6. Pin 1.0.0 menyelesaikannya |
 | #46 | gagal kalau video tidak ada audionya | Kode sudah menangani sejak 25 Oktober (`H3SoundtrackOrSilence`). Issue ini tanggal 2 November dan tanpa log, jadi penyebabnya tidak bisa dipastikan. Kemungkinan pack-nya versi lama **[S]** |
 | #51 | setup check melaporkan `bbox\face_yolov8m.pt` hilang | Setup check sudah menyamakan `\` dan `/`, jadi pesan ini **bukan** disebabkan backslash. Penyebabnya: daftar detektor FaceRefine tidak memuat file itu, kemungkinan karena Subpack tidak terpasang atau file tidak ada di `models/ultralytics/bbox` **[S]** |

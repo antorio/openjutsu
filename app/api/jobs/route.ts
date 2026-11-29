@@ -7,7 +7,7 @@ import { CHUNK_SECONDS, FACE_STYLES, type FaceSettings, type FaceStyle } from ".
 import { MAX_CHARACTERS } from "../../../lib/advanced.ts";
 import { checkAcceleration, MAX_LORAS, STEPS, STRENGTH, type Acceleration, type ModelFiles, type ModelSettings } from "../../../lib/model.ts";
 import { EDIT_MODES, OBJECT_MARGINS, parsePaint, parsePlacement, type EditMode, type ObjectMargin, type ObjectSettings } from "../../../lib/object.ts";
-import { CLIP_SECONDS, DEFAULT_TARGET, MARGINS, MAX_SEED, MIN_SECTION_SECONDS, MOTION_SIZES, RESOLUTIONS, CUSTOM_SIZE, type Margin, type MotionSize, type Preset, type Resolution, type Section, type SimpleSettings } from "../../../lib/simple.ts";
+import { CLIP_SECONDS, DEFAULT_TARGET, MARGINS, MAX_SEED, MIN_SECTION_SECONDS, MOTION_SIZES, RESOLUTIONS, CUSTOM_SIZE, type Margin, type MotionSize, type Preset, type Resolution, type Section, type SimpleSettings, type Size } from "../../../lib/simple.ts";
 
 export const runtime = "nodejs";
 
@@ -30,6 +30,12 @@ function parseSection(form: FormData): Section {
   if (!Number.isFinite(start) || !(start >= 0)) throw new Error("The start of the part to use must be 0 s or later.");
   if (!Number.isFinite(length) || !(length === 0 || length >= MIN_SECTION_SECONDS)) throw new Error(`The part to use must be at least ${MIN_SECTION_SECONDS} s long.`);
   return { start, length };
+}
+
+// The video's own width and height as the page read them. Without them the video loads at its own size, as before.
+function parseSource(form: FormData): Size | null {
+  const [width, height] = ["source_width", "source_height"].map((name) => Number(form.get(name)));
+  return [width, height].every((side) => Number.isInteger(side) && side >= 16 && side <= 16384) ? { width, height } : null;
 }
 
 function parseMask(form: FormData) {
@@ -244,34 +250,35 @@ async function submitForm(form: FormData) {
     const mode = form.get("mode");
     const video = parseVideo(form);
     const section = parseSection(form);
+    const source = parseSource(form);
     if (mode === "mask") {
       const { hatFix, margin, target } = parseMask(form);
-      submit = () => submitMask(video, section, hatFix, margin, target);
+      submit = () => submitMask(video, section, hatFix, margin, target, source);
     } else if (mode === "fit") {
       const placement = parsePlacement(form.get("placement"));
       const resolution = parseResolution(form);
       const action = String(form.get("action") ?? "").replace(/\s+/g, " ").trim().slice(0, 300);
-      submit = () => submitFit(video, section, placement, resolution, action);
+      submit = () => submitFit(video, section, placement, resolution, action, source);
     } else if (mode === "people") {
       const { roles, resolution } = parsePeople(form);
       const describer = form.has("describer") ? parseDescriber(form, await listModels()) : undefined;
-      submit = () => submitPeople(video, section, roles, resolution, describer);
+      submit = () => submitPeople(video, section, roles, resolution, describer, source);
     } else if (mode === "montage") {
       const { pictures, settings, review } = parseMontage(form);
       const model = parseModel(form, await listModels());
-      submit = () => submitMontage(video, section, pictures, settings, review, model);
+      submit = () => submitMontage(video, section, pictures, settings, review, model, source);
     } else if (mode === "simple") {
       const { picture, settings } = parseSimple(form);
       const model = parseModel(form, await listModels());
-      submit = () => submitSimple(video, section, picture, settings, model);
+      submit = () => submitSimple(video, section, picture, settings, model, source);
     } else if (mode === "advanced") {
       const { pictures, maxQuality, settings } = parseAdvanced(form);
       const model = parseModel(form, await listModels());
-      submit = () => submitAdvanced(video, section, pictures, settings, maxQuality, model);
+      submit = () => submitAdvanced(video, section, pictures, settings, maxQuality, model, source);
     } else if (mode === "object") {
       const { picture, settings } = parseObject(form);
       const model = parseModel(form, await listModels());
-      submit = () => submitObject(video, section, picture, settings, model);
+      submit = () => submitObject(video, section, picture, settings, model, source);
     } else if (mode === "face") {
       const { picture, settings } = parseFace(form);
       const model = parseModel(form, await listModels());
