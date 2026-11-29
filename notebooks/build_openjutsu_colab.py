@@ -183,6 +183,18 @@ if not os.path.isfile(f"{LOGS}/tunnel.url"):
 address = open(f"{LOGS}/tunnel.url").read().strip()
 
 
+def oom_kills():
+    """How many processes the kernel's out-of-memory killer has ended in this runtime, when the cgroup says."""
+    for path in ("/sys/fs/cgroup/memory.events", "/sys/fs/cgroup/memory/memory.oom_control"):
+        try:
+            for line in open(path):
+                if line.startswith("oom_kill "):
+                    return int(line.split()[1])
+        except (OSError, ValueError):
+            pass
+    return None
+
+
 def last_line(name):
     with open(f"{LOGS}/{name}.log", errors="replace") as log:
         lines = log.read()[-4000:].replace("\r", "\n").strip().splitlines()
@@ -199,6 +211,9 @@ try:
             for name in stopped:
                 print(f"\n{name} stopped. The end of {LOGS}/{name}.log:\n")
                 print(open(f"{LOGS}/{name}.log", errors="replace").read()[-3000:])
+            kills = oom_kills()
+            if kills:
+                print(f"The kernel's out-of-memory killer has ended {kills} process(es) in this runtime: RAM ran out.")
             raise Stop(f"{', '.join(stopped)} stopped; see above. Run 3. Start Openjutsu to start it again.")
         time.sleep(30)
 except KeyboardInterrupt:

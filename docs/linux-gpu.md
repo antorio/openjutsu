@@ -32,6 +32,7 @@ Everything listens on loopback only. You reach the app through an SSH tunnel, or
 | `OPENJUTSU_PASSWORD` | | `start.sh`: required with a tunnel, 12+ characters, user `openjutsu` |
 | `TUNNEL` | | `start.sh`: `cloudflared` for a public quick-tunnel address |
 | `COMFYUI_ARGS` | | `start.sh`: extra ComfyUI flags, such as `--lowvram` |
+| `FAST_DISK` | `auto` | `start.sh`: `auto` starts ComfyUI with `--fast-disk` below 64 GB of RAM; `1` always, `0` never |
 
 ## What setup.sh installs
 
@@ -66,7 +67,9 @@ Open `notebooks/openjutsu_colab.ipynb` in Colab: upload the file (*File → Uplo
 - **Memory.** An L4 runtime has about 52 GB of RAM.
   - ComfyUI holds every frame of the part as float32: about 36 GB a minute at 1080p as it is.
   - Swaps and checks now load the video at the size the job works at: the canvas, or 1008 px for Check mask. That is about 17 GB a minute for 1080p at 736p, or 10 GB for Check mask. Fix faces and Fix colours load it as it is.
-  - When a long part ends ComfyUI (the page then reports that it cannot reach ComfyUI), use a shorter **Part to use**, then run cell 3 to start ComfyUI again.
+  - Model weights that do not fit in VRAM are pinned in RAM by default, up to `min(90%, RAM - 16 GB)` on Linux without swap: about 37 GB on an L4 runtime, which with the frames ended ComfyUI after the first clip. Below 64 GB of RAM, `start.sh` therefore starts ComfyUI with `--fast-disk`, which reads those weights through the page cache instead; the kernel can always take that back. The log says `Model storage policy: fast_disk=True` for each model.
+  - `start.sh` writes how each service ended at the end of its log (`[start.sh] comfyui was ended by signal SIGKILL …`), and cell 4 says when the kernel's out-of-memory killer ended a process.
+  - When a long part still ends ComfyUI (the page then reports that it cannot reach ComfyUI), use a shorter **Part to use**, then run cell 3 to start ComfyUI again.
 - **No live progress through the tunnel.** Cloudflare's [quick-tunnel limitations](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/do-more-with-tunnels/trycloudflare/) say quick tunnels do not support Server-Sent Events, which the progress view (`/api/jobs/[id]/events`) uses. The page also polls the job every 5 s, so the status (queued, running, done) and the result still appear; steps, clip numbers and mask previews do not. From picture only polls, so it is not affected.
 - Choose an L4 or A100 runtime on a paid plan. Google publishes no RAM figures for Colab runtimes, only "standard" (free) and "high memory" (paid) profiles; H3 was tested with 64 GB, and the notebook's first cell shows what the runtime has.
 - Colab's [FAQ](https://research.google.com/colaboratory/faq.html) lists *creating deepfakes* and "web service offerings not related to interactive compute" among the activities disallowed on all managed Colab runtimes, paid ones included. Swapping a person in a video can count as the first. The FAQ does not say what happens on a paid runtime; on free ones, disallowed use "may be terminated at any time without warning".

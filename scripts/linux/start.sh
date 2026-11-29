@@ -13,7 +13,7 @@
 #     polling: the status and the result show, but not the steps, clip numbers or mask previews.
 #
 # Settings (environment variables): OPENJUTSU_HOME, COMFYUI_DIR and PYTHON as for setup.sh; OPENJUTSU_PASSWORD;
-# TUNNEL=cloudflared; COMFYUI_ARGS for extra ComfyUI flags (for example --lowvram).
+# TUNNEL=cloudflared; COMFYUI_ARGS for extra ComfyUI flags (for example --lowvram); FAST_DISK=auto|1|0 (see below).
 set -euo pipefail
 
 REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -21,6 +21,7 @@ OPENJUTSU_HOME="${OPENJUTSU_HOME:-$(dirname "$REPO_DIR")}"
 COMFYUI_DIR="${COMFYUI_DIR:-$OPENJUTSU_HOME/ComfyUI}"
 PYTHON="${PYTHON:-python3}"
 TUNNEL="${TUNNEL:-}"
+FAST_DISK="${FAST_DISK:-auto}"
 CLOUDFLARED_VERSION=2026.11.2
 LOGS="$OPENJUTSU_HOME/logs"
 mkdir -p "$LOGS"
@@ -30,7 +31,8 @@ mkdir -p "$LOGS"
 die() { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
 running() { [[ -f "$LOGS/$1.pid" ]] && kill -0 "$(cat "$LOGS/$1.pid")" 2>/dev/null; }
 
-# Each service gets its own process group, so stopping it also stops what it spawned (npm starts Next).
+# Each service gets its own process group, so stopping it also stops what it spawned (npm starts Next). A small bash
+# wrapper writes how the service ended at the end of its log: its exit code, or the signal that ended it.
 launch() {
   local name=$1
   shift
@@ -38,7 +40,16 @@ launch() {
     echo "$name is already running"
     return
   fi
-  setsid nohup "$@" >"$LOGS/$name.log" 2>&1 </dev/null &
+  # shellcheck disable=SC2016 # expanded by the wrapper, not here
+  setsid nohup bash -c '"$@"; status=$?
+    if ((status > 128)); then
+      signal=$(kill -l $((status - 128)) 2>/dev/null || echo $((status - 128)))
+      note=""
+      [[ $signal == KILL ]] && note=" (usually the kernel ending the biggest process when RAM runs out)"
+      echo "[start.sh] $0 was ended by signal SIG$signal$note"
+    else
+      echo "[start.sh] $0 exited with status $status"
+    fi' "$name" "$@" >"$LOGS/$name.log" 2>&1 </dev/null &
   echo $! >"$LOGS/$name.pid"
 }
 
@@ -77,6 +88,15 @@ fi
 [[ -d "$COMFYUI_DIR" && -d "$REPO_DIR/.next" ]] || die "Run scripts/linux/setup.sh first."
 
 read -ra comfyui_args <<<"${COMFYUI_ARGS:-}"
+# Where the models do not fit in RAM, ComfyUI pins up to min(90%, RAM - 16 GB) of it for their weights on Linux without
+# swap (MAX_PINNED_MEMORY in comfy/model_management.py): about 37 GB of Colab L4's 53 GB, which with the video's frames
+# ran out of RAM and ended ComfyUI. --fast-disk reads the weights through the page cache instead of pinning them, and the
+# kernel can always take page cache back. FAST_DISK=auto does that below 64 GB of RAM, the size Openjutsu was tested with.
+ram_gb=$(awk '/MemTotal/ {printf "%d", $2 / 1048576}' /proc/meminfo)
+if [[ $FAST_DISK == 1 || ($FAST_DISK == auto && $ram_gb -lt 64) ]] && [[ " ${COMFYUI_ARGS:-} " != *" --fast-disk "* && " ${COMFYUI_ARGS:-} " != *" --disable-fast-disk "* ]]; then
+  echo "ComfyUI reads model weights from disk instead of pinning them in RAM (--fast-disk; ${ram_gb} GB of RAM)."
+  comfyui_args+=(--fast-disk)
+fi
 launch comfyui "$PYTHON" "$COMFYUI_DIR/main.py" --listen 127.0.0.1 --port 8188 --disable-auto-launch ${comfyui_args[@]+"${comfyui_args[@]}"}
 # Loading the custom nodes takes a while on the first start.
 wait_http comfyui http://127.0.0.1:8188/queue 600

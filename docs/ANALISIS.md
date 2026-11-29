@@ -261,7 +261,13 @@ Total model inti sekitar 51 GB. From picture menambah sekitar 30 GB, atau sekita
 - Untuk Check mask, ukurannya 1008×567, sekitar 10 GB per menit.
 - **[V]** dari source VHS `115de7a`: frame diperkecil per batch sebelum array penuh dibuat.
 - **[B]** Apakah satu menit penuh muat di 52 GB, dengan model dan mask ditambahkan, belum diukur.
-- Fix faces dan Fix colours tetap dimuat di ukuran asli. |
+- Fix faces dan Fix colours tetap dimuat di ukuran asli.
+
+Pada 29 November malam, swap 30 detik di 1312×738 tetap mati setelah klip 1 dari 7. Log berhenti tanpa traceback.
+- **[V]** dari `comfy/model_management.py:1651` dan `comfy/ops.py` (v0.43.2): di Linux tanpa swap, bobot model yang tidak muat di VRAM di-pin di RAM sampai `min(90%, RAM − 16 GB)`, yaitu ±37 GB dari 53 GB. Sebagai pembanding, batasnya 40% di Windows, tempat penulis menguji.
+- **[V]** Opsi `--fast-disk` membaca bobot lewat page cache tanpa pin.
+- `start.sh` sekarang memakainya otomatis di bawah 64 GB RAM, dan mencatat cara setiap service berhenti, misalnya SIGKILL.
+- **[S]** Penyebabnya OOM. **[B]** Belum dicek apakah ini cukup untuk klip 2 dan seterusnya, dan seberapa jauh kecepatannya berubah. |
 | #45 | `select: 'largest'` ditolak | Terverifikasi, lihat bagian 6. Pin 1.0.0 menyelesaikannya |
 | #46 | gagal kalau video tidak ada audionya | Kode sudah menangani sejak 25 Oktober (`H3SoundtrackOrSilence`). Issue ini tanggal 2 November dan tanpa log, jadi penyebabnya tidak bisa dipastikan. Kemungkinan pack-nya versi lama **[S]** |
 | #51 | setup check melaporkan `bbox\face_yolov8m.pt` hilang | Setup check sudah menyamakan `\` dan `/`, jadi pesan ini **bukan** disebabkan backslash. Penyebabnya: daftar detektor FaceRefine tidak memuat file itu, kemungkinan karena Subpack tidak terpasang atau file tidak ada di `models/ultralytics/bbox` **[S]** |
