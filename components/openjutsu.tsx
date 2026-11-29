@@ -3,7 +3,8 @@
 import { useEffect, useRef, useState, type CSSProperties, type DragEvent, type PointerEvent, type ReactNode } from "react";
 import type { PublicJob } from "../lib/comfy.ts";
 import type { SetupRequest, SetupResult } from "../lib/setup.ts";
-import type { NodeInfo } from "../lib/progress.ts";
+import { nextProgress, type LiveProgress } from "../lib/progress.ts";
+import type { LiveState } from "../lib/live.ts";
 import { clipCount, clipStarts } from "../lib/clips.ts";
 import { CLIP_SECONDS, DEFAULT_TARGET, MARGINS, MAX_SEED, MIN_SECTION_SECONDS, MOTION_SIZES, PLACES, placeStart, RESOLUTIONS, CUSTOM_SIZE, canvasSize, timecode, type Margin, type MotionSize, type Resolution, type Section, type Size } from "../lib/simple.ts";
 import { MAX_CHARACTERS } from "../lib/advanced.ts";
@@ -24,8 +25,7 @@ type TonePreset = { name: string; settings: Record<string, unknown> };
 // frames: the video, part and crop SAM saw
 type Run = { id: string; kind: Kind; margin: Margin; clips: number; clipSeconds: number; startedAt: number; frames: string };
 type PastRun = Run & { status?: string; result?: string };
-// pass counts the sampler runs started so far: Fix faces samples its chunks one after another in the same node.
-type Progress = NodeInfo & { step: number | null; steps: number | null; pass: number };
+type Progress = LiveProgress;
 
 const TERMINAL = new Set(["succeeded", "failed", "canceled", "expired"]);
 const RUN_KEY = "openjutsu.run";
@@ -33,11 +33,10 @@ const SETTINGS_KEY = "openjutsu.settings";
 const WELCOME_KEY = "openjutsu.welcome";
 const HISTORY_KEY = "openjutsu.history";
 const HISTORY_LENGTH = 20;
-// How often a running job is polled: while its event stream delivers nothing, and once it does.
-const POLL_MS = 5_000;
+// How often a running job is polled: while its event stream delivers nothing (each poll then brings the progress too),
+// and once it does.
+const POLL_MS = 3_000;
 const POLL_LIVE_MS = 30_000;
-// How long the progress view waits for the event stream before saying it is not getting through.
-const LIVE_GRACE_MS = 15_000;
 
 const KIND_LABELS: Record<Kind, string> = {
   simple: "Person swap", mask: "Mask check", advanced: "Advanced swap", advanced_maxq: "Advanced swap", object: "Object swap", fit: "Fit check",
@@ -293,8 +292,6 @@ export function Openjutsu() {
   const [progress, setProgress] = useState<Progress | null>(null);
   const [preview, setPreview] = useState("");
   const [streamError, setStreamError] = useState("");
-  // live: the event stream has delivered something since the page started watching this job
-  const [stream, setStream] = useState({ live: false, since: 0 });
   const [now, setNow] = useState(Date.now());
   const [restored, setRestored] = useState(false);
 
@@ -379,7 +376,8 @@ export function Openjutsu() {
   useEffect(() => {
     if (!run) return;
     let done = false;
-    let live = false;
+    // The event stream has delivered something; until then, and after it fails, the polls bring the progress.
+    let streaming = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const source = new EventSource(`/api/jobs/${run.id}/events?kind=${run.kind ?? "simple"}`);
     const finish = () => {
@@ -387,26 +385,30 @@ export function Openjutsu() {
       clearTimeout(timer);
       source.close();
     };
-    setStream({ live: false, since: Date.now() });
-    // Some tunnels, Cloudflare's quick tunnels among them, do not carry server-sent events, so the job is also polled:
-    // often while the stream has delivered nothing, rarely once it works, in case it stops before the job ends.
+    // Some tunnels, Cloudflare's quick tunnels among them, hold an event stream back until it ends, so the job is also
+    // polled: often, with its progress (lib/live.ts), while the stream delivers nothing; rarely once it works.
     let polling = false;
     let failures = 0;
     const poll = async () => {
       polling = true;
       let ok = false;
       try {
-        const response = await fetch(`/api/jobs/${run.id}`, { cache: "no-store" });
+        // Without ?kind= the server keeps no progress for this page, and stops reading it a little after it last did.
+        const response = await fetch(`/api/jobs/${run.id}${streaming ? "" : `?kind=${run.kind ?? "simple"}`}`, { cache: "no-store" });
         if (done) return;
         if (response.status === 404) {
           setJob({ id: run.id, status: "expired", queuePosition: null, error: null, video: null, data: null });
           return finish();
         }
         if (response.ok) {
-          const next: PublicJob = await response.json();
+          const { live, ...next }: PublicJob & { live?: LiveState } = await response.json();
           if (done) return;
           ok = true;
           setJob(next);
+          if (live && !streaming) {
+            if (live.progress) setProgress(live.progress);
+            if (live.preview) setPreview(live.preview);
+          }
           if (TERMINAL.has(next.status)) return finish();
         }
       } catch {
@@ -416,16 +418,13 @@ export function Openjutsu() {
       if (done) return;
       failures = ok ? 0 : failures + 1;
       // Without the stream, the poll is all the page has: say when it stops working too.
-      if (!live && ok) setStreamError("");
-      if (!live && failures === 3) setStreamError("Lost the connection to this job. Reload the page to try again, or go Back: the job keeps running in ComfyUI.");
-      timer = setTimeout(poll, live ? POLL_LIVE_MS : POLL_MS);
+      if (!streaming && ok) setStreamError("");
+      if (!streaming && failures === 3) setStreamError("Lost the connection to this job. Reload the page to try again, or go Back: the job keeps running in ComfyUI.");
+      timer = setTimeout(poll, streaming ? POLL_LIVE_MS : POLL_MS);
     };
     void poll();
     source.onmessage = (message) => {
-      if (!live) {
-        live = true;
-        setStream((current) => ({ ...current, live: true }));
-      }
+      streaming = true;
       const event = JSON.parse(message.data);
       if (event.type === "job") {
         setJob(event.job);
@@ -434,10 +433,7 @@ export function Openjutsu() {
       } else if (event.type === "status") {
         setJob((current) => current && { ...current, status: event.status, queuePosition: event.queuePosition });
       } else if (event.type === "progress" && event.node) {
-        setProgress((last) => {
-          const again = event.node.classType === "SamplerCustomAdvanced" && (last?.classType !== "SamplerCustomAdvanced" || (event.step ?? 0) < (last.step ?? 0));
-          return { ...event.node, step: event.step, steps: event.steps, pass: (last?.pass ?? 0) + (again ? 1 : 0) };
-        });
+        setProgress((last) => nextProgress(last, event.node, event.step ?? null, event.steps ?? null));
       } else if (event.type === "preview") {
         setPreview(event.url);
       } else if (event.type === "error") {
@@ -448,8 +444,7 @@ export function Openjutsu() {
     // dropped connection is retried, which marks it live again once it delivers. Until then the job is polled often.
     source.onerror = () => {
       if (done) return;
-      live = false;
-      setStream((current) => ({ ...current, live: false }));
+      streaming = false;
       if (!polling) {
         clearTimeout(timer);
         timer = setTimeout(poll, POLL_MS);
@@ -827,7 +822,7 @@ export function Openjutsu() {
       )}
       {run ? (
         <RunView
-          run={run} job={job} progress={progress} preview={preview} streamError={streamError} stream={stream} now={now}
+          run={run} job={job} progress={progress} preview={preview} streamError={streamError} now={now}
           before={video && same ? { url: video.url, start: whole ? 0 : part.start } : null}
           onCancel={cancel} onReset={reset} onFix={fixResult} onGenerate={!video || !same || submitting ? null : mode === "simple" && character ? () => submit("simple") : run.kind === "fit" && ready ? () => submit("object") : null}
           onUseBox={video && same ? (box) => { setPlacement([{ frame: Math.round((whole ? 0 : part.start) * 24), ...box }]); reset(); } : null}
@@ -1261,8 +1256,8 @@ export function Openjutsu() {
   );
 }
 
-function RunView({ run, job, progress, preview, streamError, stream, now, before, onCancel, onReset, onFix, onGenerate, onUseBox, margin, onMargin, onRecheck, photos, onMontage, frames, onRetry }: {
-  run: Run; job: PublicJob | null; progress: Progress | null; preview: string; streamError: string; stream: { live: boolean; since: number }; now: number;
+function RunView({ run, job, progress, preview, streamError, now, before, onCancel, onReset, onFix, onGenerate, onUseBox, margin, onMargin, onRecheck, photos, onMontage, frames, onRetry }: {
+  run: Run; job: PublicJob | null; progress: Progress | null; preview: string; streamError: string; now: number;
   before: { url: string; start: number } | null;
   onCancel: () => void; onReset: () => void; onFix: (post: Post) => void; onGenerate: (() => void) | null;
   onUseBox: ((box: NonNullable<FitSummary["needed"]>) => void) | null;
@@ -1349,10 +1344,6 @@ function RunView({ run, job, progress, preview, streamError, stream, now, before
         {progress ? progress.title : status === "queued" ? "Waiting for ComfyUI…" : "Working…"}
         {progress?.steps ? ` · step ${progress.step ?? 0}/${progress.steps}` : ""}
       </p>
-      {!stream.live && !streamError && now - stream.since > LIVE_GRACE_MS && <p className="hint" role="status">
-        Live progress is not reaching this page, so steps, clips and mask previews do not show; some tunnels block it.
-        The status is checked every {POLL_MS / 1000} s, and the result appears here when the job ends.
-      </p>}
       {preview && <img className="preview" src={preview} alt="Mask preview: white areas are regenerated" />}
       {streamError && <div className="row">
         <p className="error">{streamError}</p>

@@ -37,3 +37,13 @@ export function nodeDescriber(graph: ApiGraph) {
     };
   };
 }
+
+// What the progress view shows: the node, its step, and how many sampler runs have started so far (Fix faces samples
+// its chunks one after another in the same node).
+export type LiveProgress = NodeInfo & { step: number | null; steps: number | null; pass: number };
+
+// Folds one progress frame into the last view; the event stream on the page and lib/live.ts on the server share it.
+export function nextProgress(last: LiveProgress | null, node: NodeInfo, step: number | null, steps: number | null): LiveProgress {
+  const again = node.classType === "SamplerCustomAdvanced" && (last?.classType !== "SamplerCustomAdvanced" || (step ?? 0) < (last.step ?? 0));
+  return { ...node, step, steps, pass: (last?.pass ?? 0) + (again ? 1 : 0) };
+}

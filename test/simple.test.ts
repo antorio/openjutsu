@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import { clipCount, clipStarts } from "../lib/clips.ts";
-import { nodeDescriber } from "../lib/progress.ts";
+import { nextProgress, nodeDescriber } from "../lib/progress.ts";
 import { MASK_NODES, NODES, SAM_SIZE, canvasSize, isLink, loadSize, pruneMask, pruneSimple, setLoadSize, setSection, type ApiGraph, type SimpleSettings } from "../lib/simple.ts";
 
 const isLinkTo = (g: ApiGraph, value: unknown, type: string) => Array.isArray(value) && g[value[0] as string]?.class_type === type;
@@ -145,6 +145,21 @@ test("node ids map to titles and clip numbers", () => {
   assert.equal(describe("66.0.0.Recurse.0.0.60")?.clip, 3);
   assert.equal(describe("66.0.0.Recurse")?.title, "Loop End");
   assert.equal(describe(NODES.final)?.clip, null);
+});
+
+test("progress frames fold into one view; each new sampler run counts as a pass", () => {
+  const sampler = { title: "Sample", classType: "SamplerCustomAdvanced", clip: 1 };
+  const decode = { title: "Decode", classType: "VAEDecode", clip: 1 };
+  let view = nextProgress(null, sampler, 1, 6);
+  assert.equal(view.pass, 1);
+  view = nextProgress(view, sampler, 5, 6);
+  assert.deepEqual([view.step, view.pass], [5, 1]);
+  view = nextProgress(view, decode, null, null);
+  assert.equal(view.pass, 1);
+  view = nextProgress(view, sampler, 1, 6); // the next chunk's sampler after another node
+  assert.equal(view.pass, 2);
+  view = nextProgress(view, sampler, 0, 6); // the same node starting over
+  assert.equal(view.pass, 3);
 });
 
 test("unknown duration and invalid clip lengths do not enter the planning loop", () => {

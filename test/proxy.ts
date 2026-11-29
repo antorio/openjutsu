@@ -97,6 +97,25 @@ export async function fakeProxy() {
       jobs.set(job.id, job);
       return json(response, 201, jobJson(job));
     }
+    // The proxy's event stream for a running job: its status, a sampler step and a mask preview, then the end once the
+    // test finishes the job.
+    if (request.method === "GET" && (match = path.match(/^\/api\/v2\/jobs\/([^/]+)\/events$/))) {
+      const job = jobs.get(match[1]);
+      if (!job) return missing(response);
+      response.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-cache" });
+      const frame = (event: string, data: unknown) => response.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+      frame("status", { status: "running", queue_position: null });
+      frame("progress", { current_node: "60", step: 2, steps: 6, value: 0.33 });
+      frame("output", { id: `preview-${job.id}`, content_type: "image/png" });
+      const ended = setInterval(() => {
+        if (job.status === "queued" || job.status === "running") return;
+        clearInterval(ended);
+        frame("status", { status: job.status, queue_position: null });
+        response.end();
+      }, 50);
+      request.on("close", () => clearInterval(ended));
+      return;
+    }
     if (request.method === "GET" && (match = path.match(/^\/api\/v2\/jobs\/([^/]+)$/))) {
       const job = jobs.get(match[1]);
       return job ? json(response, 200, jobJson(job)) : missing(response);

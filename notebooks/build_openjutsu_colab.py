@@ -28,7 +28,7 @@ Installs ComfyUI, the custom nodes, the models, comfy-api-proxy and the Openjuts
 
 **Good to know**
 
-- Through the tunnel the app shows a job's status and result, but not its steps, clip numbers or mask previews: Cloudflare's quick tunnels do not carry server-sent events. Finished videos are also saved in `/content/ComfyUI/output`.
+- Through the tunnel the progress view updates every 3 s: Cloudflare's quick tunnels hold an event stream back until it ends, so the page polls instead. Finished videos are also saved in `/content/ComfyUI/output`.
 - If a cell stops, its red line and the output above it say why.
 - Colab's [FAQ](https://research.google.com/colaboratory/faq.html) lists *creating deepfakes* among the activities disallowed on all managed runtimes, paid ones included. Only use videos and photos of people who agreed.
 """

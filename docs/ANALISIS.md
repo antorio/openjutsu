@@ -307,6 +307,12 @@ Pada 29 November malam, swap 30 detik di 1312×738 tetap mati setelah klip 1 dar
      - **[V]** Cek same-origin app lolos untuk ke-13 mode, dengan header `Origin` seperti browser. Jadi Cloudflare meneruskan `Host` publik dan `X-Forwarded-Proto: https`.
      - **[B]** Polling-nya sendiri belum diuji di sana, karena CI tidak menjalankan job.
    - From picture memang sejak awal memakai polling.
+   - **Diperbarui 30 November.** Pengukuran dengan cloudflared 2026.11.2 sungguhan **[V]**:
+     - Stream SSE baru diantar utuh saat stream itu selesai. Event setiap 2 detik selama 20 detik tiba bersamaan di akhir.
+     - Stream yang diam 2 menit diputus tanpa satu event pun terkirim.
+     - Heartbeat menjaga koneksi tetap hidup, tetapi tidak menghilangkan penundaan itu.
+   - Jadi server app sekarang membaca SSE proxy di sisi Colab (`lib/live.ts`), dan polling 3 detik membawa node, klip, step, dan preview mask terakhir.
+   - **[V]** Diuji di browser lewat proxy yang memutus semua SSE: step naik 1/6 → 5/6, lalu hasil tampil.
 2. **Batas upload 100 MB untuk quick tunnel tidak tercantum** di halaman Quick Tunnels. Klaim saya sebelumnya tidak bersumber dan sudah saya koreksi di dokumentasi.
 3. **Seluruh UI ada dalam satu komponen** (`openjutsu.tsx`, 1.534 baris, 58 `useState` di komponen utamanya). Tidak ada state manager dan tidak ada i18n. Ini titik tersulit kalau mau mengubah UI.
 4. **CUSTOM_NODES_REPORT sudah usang.** Laporan itu masih menyebut `control.api.json` (Object swap ControlNet), padahal file itu sudah dihapus di #23 (`4af1a70`).

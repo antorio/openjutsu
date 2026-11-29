@@ -264,3 +264,26 @@ test("swap and check videos load at the job's size from the page's source size; 
   // Fix faces pastes onto the video's own frames.
   assert.deepEqual(await loaded({ mode: "face", ...hd, style: "photo", seed: "1", clip_seconds: "6", steps: "8", model: "base.safetensors", video: mp4(), picture: png() }), [0, 0]);
 });
+
+test("a polled running job brings its latest progress and mask preview, read from the proxy's event stream here", async () => {
+  const response = await post({ ...SIMPLE, video: mp4(), picture: png() });
+  assert.equal(response.status, 202);
+  const { id } = await response.json();
+  const check = async (query: string) => (await getJobRoute(new Request(`http://127.0.0.1:3000/api/jobs/${id}${query}`), { params: Promise.resolve({ id }) })).json();
+
+  assert.equal((await check("")).live, undefined, "without the kind, no live progress");
+  let body = await check("?kind=simple");
+  for (let waited = 0; !body.live?.progress && waited < 4000; waited += 50) {
+    await sleep(50);
+    body = await check("?kind=simple");
+  }
+  assert.deepEqual(body.live.progress, { title: "Sample Video + Audio", classType: "SamplerCustomAdvanced", clip: 1, step: 2, steps: 6, pass: 1 });
+  assert.equal(body.live.preview, `/api/jobs/${id}/outputs/preview-${id}`);
+
+  proxy.finish(id, "succeeded");
+  body = await check("?kind=simple");
+  assert.equal(body.status, "succeeded");
+  assert.equal(body.live, undefined, "a finished job has no live progress");
+  const watches = (globalThis as { [key: symbol]: Map<string, unknown> })[Symbol.for("openjutsu.live")];
+  await until(() => !watches.has(id));
+});

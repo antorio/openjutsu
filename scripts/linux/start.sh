@@ -9,8 +9,8 @@
 #   - over SSH (RunPod, Vast.ai, a server): ssh -N -L 3000:127.0.0.1:3000 <host>, then open http://127.0.0.1:3000
 #   - with TUNNEL=cloudflared (Colab): a Cloudflare quick tunnel gives the app a public https://….trycloudflare.com
 #     address. Anyone with the address reaches the sign-in page, so OPENJUTSU_PASSWORD (12+ characters) is required.
-#     Cloudflare documents that quick tunnels do not carry Server-Sent Events, so the progress view falls back to
-#     polling: the status and the result show, but not the steps, clip numbers or mask previews.
+#     A quick tunnel delivers a streamed response only when it ends, so the page polls the job instead, and the
+#     app keeps each polled job's latest progress from the proxy's event stream (lib/live.ts).
 #
 # Settings (environment variables): OPENJUTSU_HOME, COMFYUI_DIR and PYTHON as for setup.sh; OPENJUTSU_PASSWORD;
 # TUNNEL=cloudflared; COMFYUI_ARGS for extra ComfyUI flags (for example --lowvram); FAST_DISK=auto|1|0 (see below).
