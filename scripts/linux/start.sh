@@ -137,12 +137,19 @@ if [[ $TUNNEL == cloudflared ]]; then
     curl -fsSL -o "$cloudflared.part" "https://github.com/cloudflare/cloudflared/releases/download/$CLOUDFLARED_VERSION/cloudflared-linux-$arch"
     chmod +x "$cloudflared.part" && mv "$cloudflared.part" "$cloudflared"
   fi
-  launch tunnel "$cloudflared" tunnel --no-autoupdate --url http://127.0.0.1:3000
+  # Cloudflare sometimes refuses new quick tunnels for a while ("quick tunnel provisioning failed with status 429"), and
+  # cloudflared then exits, so it gets three more tries, 20, 40 and 60 s later.
   address=""
-  for ((i = 0; i < 60; i++)); do
-    address=$(grep -oE 'https://[a-z0-9-]+\.trycloudflare\.com' "$LOGS/tunnel.log" | head -1 || true)
-    [[ -n $address ]] && break
-    sleep 1
+  for attempt in 1 2 3 4; do
+    launch tunnel "$cloudflared" tunnel --no-autoupdate --url http://127.0.0.1:3000
+    for ((i = 0; i < 60; i++)); do
+      address=$(grep -oE 'https://[a-z0-9-]+\.trycloudflare\.com' "$LOGS/tunnel.log" | head -1 || true)
+      if [[ -n $address ]] || ! running tunnel; then break; fi
+      sleep 1
+    done
+    if [[ -n $address ]] || running tunnel || ((attempt == 4)); then break; fi
+    echo "cloudflared got no tunnel ($(grep -m1 -oE 'failed with status [0-9]+' "$LOGS/tunnel.log" || echo "see $LOGS/tunnel.log")); trying again in $((attempt * 20)) s."
+    sleep $((attempt * 20))
   done
   [[ -n $address ]] || { tail -20 "$LOGS/tunnel.log"; die "cloudflared gave no address (log: $LOGS/tunnel.log)."; }
   echo "$address" >"$LOGS/tunnel.url"

@@ -30,7 +30,7 @@ Everything listens on loopback only. You reach the app through an SSH tunnel, or
 | `HF_TOKEN` | | a Hugging Face read token. black-forest-labs gates FLUX 3 Klein: accept its licence first |
 | `PYTHON` | `python3` | the Python that runs ComfyUI. Where the system Python refuses pip, use a venv's |
 | `OPENJUTSU_PASSWORD` | | `start.sh`: required with a tunnel, 12+ characters, user `openjutsu` |
-| `TUNNEL` | | `start.sh`: `cloudflared` for a public quick-tunnel address |
+| `TUNNEL` | | `start.sh`: `cloudflared` for a public quick-tunnel address. When Cloudflare refuses a new quick tunnel for a while (status 429, seen twice in CI on 30 November), `start.sh` tries three more times, 20, 40 and 60 s apart |
 | `COMFYUI_ARGS` | | `start.sh`: extra ComfyUI flags, such as `--lowvram` |
 | `FAST_DISK` | `auto` | `start.sh`: `auto` starts ComfyUI with `--fast-disk` below 64 GB of RAM; `1` always, `0` never |
 | `CACHE_RAM` | `auto` | `start.sh`: GB of RAM ComfyUI's cache keeps free (`--cache-ram`); `auto` is 16 below 64 GB of RAM, ComfyUI's own 10% above |
