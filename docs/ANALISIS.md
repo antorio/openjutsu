@@ -110,7 +110,7 @@ Daftar `JOB_KINDS` ada di `lib/comfy.ts:47`.
     - Node juga menyimpan jawabannya sebagai JSON kecil. App membacanya, supaya progres menomori klip dari titik mulai dan tahu jumlah klip yang pasti.
   - App memasang node itu ke `start_clip` hanya kalau ComfyUI mendaftarkannya (`/object_info/OpenjutsuResumePoint`). Tanpa node itu, perilakunya sama seperti dulu.
   - Setiap job chain kini diberi akhiran run name dan `generation_fingerprint` dari digest SHA-256 seluruh graph ditambah file yang diunggah, berurutan (`lib/resume.ts`). Jadi resume tidak pernah memakai klip dari input lain, misalnya margin mask atau soundtrack yang berbeda. Ini sekaligus menutup masalah #11 dan #27.
-  - **[V]** CI Linux (run 46373590836, ComfyUI v0.43.2, Context Loop `43afeff`, CPU): klip 1 disimpan dengan Segment Save asli, node menjawab klip 2, dan Loop Start menerimanya (`resumed_from` 1). Soundtrack atau run name lain membuat run mulai lagi dari klip 1. Kalau semua klip tersimpan, jawabannya klip terakhir.
+  - **[V]** CI Linux (run 46376612778, ComfyUI v0.43.2, Context Loop `43afeff`, CPU): klip 1 disimpan dengan Segment Save asli, node menjawab klip 2, dan Loop Start menerimanya (`resumed_from` 1). Soundtrack, run name, atau `generation_fingerprint` lain membuat run mulai lagi dari klip 1. Kalau semua klip tersimpan, jawabannya klip terakhir.
   - **[V]** Dari `execution.py`: ComfyUI menerima link INT ke input widget `start_clip`. Yang dicek hanya tipenya, tanpa cek min/max.
   - **[B]** Belum dicoba dengan H3 sungguhan di GPU.
   - **[B]** Run name Swap Plan ikut menghash teks deskripsi Qwen (foto dan orang di video). Kalau Qwen menulis teks yang sedikit berbeda di run berikutnya, run name berubah, dan run mulai dari klip 1. Belum dicek apakah teksnya identik di run berulang.
@@ -344,7 +344,11 @@ Pada 30 November, swap 30 detik yang sama selesai dengan `--fast-disk` dan `--ca
 4. **CUSTOM_NODES_REPORT sudah usang.** Laporan itu masih menyebut `control.api.json` (Object swap ControlNet), padahal file itu sudah dihapus di #23 (`4af1a70`).
 5. **`.env.example` menyebut `COMFYUI_URL` hanya untuk pemilih model**, padahal setiap job dan seluruh From picture bergantung padanya (lihat bagian 2). Komentarnya sudah saya perbaiki.
 6. **Encoder teks H3 default berasal dari repo komunitas**, bukan dari Comfy-Org (lihat tabel model).
-7. **Tombol Fix faces dan Fix colours di halaman hasil tampak tidak bereaksi** **[V]**, dicoba di browser dengan fake backend yang mengirim video 1,3 MB/s.
+7. **Quick tunnel kadang ditolak Cloudflare** **[V]**, terlihat di CI 30 November: "quick tunnel provisioning failed with status 429".
+   - Sebelumnya `start.sh` (dan cell 3 di Colab) langsung gagal.
+   - Sekarang `start.sh` mencoba lagi sampai tiga kali, dengan jeda 20, 40, dan 60 detik.
+   - Di run 46376612778, percobaan pertama ditolak dan percobaan kedua berhasil.
+8. **Tombol Fix faces dan Fix colours di halaman hasil tampak tidak bereaksi** **[V]**, dicoba di browser dengan fake backend yang mengirim video 1,3 MB/s.
    - `fixResult` mengunduh seluruh video hasil ke browser sebelum pindah ke Post-processing. Selama itu halaman tidak menampilkan apa pun.
    - Kalau unduhan gagal, error-nya muncul di bagian atas halaman, jauh dari tombol.
    - Next.js juga membuang `Content-Length` dari response route output, jadi total ukurannya tidak diketahui dari header.
