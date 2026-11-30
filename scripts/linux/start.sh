@@ -139,19 +139,45 @@ if [[ $TUNNEL == cloudflared ]]; then
   fi
   # Cloudflare sometimes refuses new quick tunnels for a while ("quick tunnel provisioning failed with status 429"), and
   # cloudflared then exits, so it gets three more tries, 20, 40 and 60 s later.
+  # cloudflared prints the address before Cloudflare's DNS has it. A browser that asks too early is told the name does
+  # not exist ("server not found"), and resolvers keep that answer for 60 s, trycloudflare.com's negative-caching time.
+  # So the address is given out only once the app answers through it from here; one that does not within 2 minutes is
+  # dropped for a new tunnel.
   address=""
   for attempt in 1 2 3 4; do
     launch tunnel "$cloudflared" tunnel --no-autoupdate --url http://127.0.0.1:3000
     for ((i = 0; i < 60; i++)); do
-      address=$(grep -oE 'https://[a-z0-9-]+\.trycloudflare\.com' "$LOGS/tunnel.log" | head -1 || true)
+      address=$(grep -aoE 'https://[a-z0-9-]+\.trycloudflare\.com' "$LOGS/tunnel.log" | head -1 || true)
       if [[ -n $address ]] || ! running tunnel; then break; fi
       sleep 1
     done
+    if [[ -n $address ]] && running tunnel; then
+      echo "Waiting until $address answers…"
+      for ((i = 0; i < 120; i += 5)); do
+        # Any answer from the app counts, including its 401 sign-in prompt; Cloudflare's own errors are 5xx.
+        code=$(curl -s -o /dev/null -m 5 -w '%{http_code}' "$address/" || true)
+        if [[ $code =~ ^[1-4][0-9][0-9]$ ]]; then break 2; fi
+        running tunnel || break
+        sleep 5
+      done
+      registered=$(grep -c 'Registered tunnel connection' "$LOGS/tunnel.log" || true)
+      echo "$address did not answer within 2 minutes (last answer: ${code:-none}; Cloudflare connections registered: $registered)."
+      # Its log is rewritten by the next tunnel, so let it end first.
+      pid=$(cat "$LOGS/tunnel.pid")
+      kill -- "-$pid" 2>/dev/null || true
+      for ((i = 0; i < 20; i++)); do kill -0 "$pid" 2>/dev/null || break; sleep 0.5; done
+      rm -f "$LOGS/tunnel.pid"
+      address=""
+      ((attempt == 4)) && break
+      echo "Trying a new tunnel."
+      continue
+    fi
     if [[ -n $address ]] || running tunnel || ((attempt == 4)); then break; fi
     echo "cloudflared got no tunnel ($(grep -m1 -oE 'failed with status [0-9]+' "$LOGS/tunnel.log" || echo "see $LOGS/tunnel.log")); trying again in $((attempt * 20)) s."
     sleep $((attempt * 20))
   done
-  [[ -n $address ]] || { tail -20 "$LOGS/tunnel.log"; die "cloudflared gave no address (log: $LOGS/tunnel.log)."; }
+  [[ -n $address ]] || { tail -20 "$LOGS/tunnel.log"; die "cloudflared gave no address that answers (log: $LOGS/tunnel.log)."; }
+  echo "$address answers."
   echo "$address" >"$LOGS/tunnel.url"
 fi
 
