@@ -4,7 +4,7 @@ export type NodeInfo = { title: string; classType: string; clip: number | null }
 
 // Each clip after the first is a GraphBuilder expansion of the clip loop, which prefixes the
 // node ids with "<parent>.<call>.<graph>." and renames Loop End to "Recurse":
-// "64" (clip 1), "70.0.0.64" (clip 2), "70.0.0.Recurse.0.0.64" (clip 3).
+// "64" (clip 1), "70.0.0.64" (clip 2), "70.0.0.Recurse.0.0.64" (clip 3). A Wan job numbers its windows the same way.
 export function nodeDescriber(graph: ApiGraph) {
   const loopStart = Object.keys(graph).find((id) => graph[id].class_type === "MiniMaxH3ChainLoopStart");
   const loopEnd = Object.keys(graph).find((id) => graph[id].class_type === "MiniMaxH3ChainLoopEnd");
@@ -28,12 +28,14 @@ export function nodeDescriber(graph: ApiGraph) {
     if (!nodeId) return null;
     const parts = nodeId.split(".");
     const base = parts.at(-1) === "Recurse" && loopEnd ? loopEnd : parts.at(-1)!;
-    const node = graph[base];
+    // A Wan job's windows (lib/wan.ts): w<window>_<name>, made from the file's w1_<name>. The window is the "clip".
+    const windowed = /^w(\d+)_(.+)$/.exec(base);
+    const node = graph[base] ?? (windowed ? graph[`w1_${windowed[2]}`] : undefined);
     if (!node) return null;
     return {
       title: node._meta?.title ?? node.class_type,
       classType: node.class_type,
-      clip: inLoop.has(base) ? 1 + Math.floor((parts.length - 1) / 3) : null,
+      clip: windowed ? Number(windowed[1]) : inLoop.has(base) ? 1 + Math.floor((parts.length - 1) / 3) : null,
     };
   };
 }

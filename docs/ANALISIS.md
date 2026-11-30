@@ -79,6 +79,7 @@ Fakta penting untuk setup remote **[V]**:
 | --- | --- | --- | --- | --- |
 | Simple motion transfer | `simple` | `simple.api.json` (70 node) | `pruneSimple` di `lib/simple.ts` | target SAM, margin, hat fix, No lip-sync, ukuran motion ref, resolusi, seed, panjang klip, role |
 | Simple → Check mask | `mask` | `mask.api.json` (20) | `pruneMask` | target, margin, hat fix |
+| Simple → Model: Wan 2.2 Animate | `wan` | `wan.api.json` (33, satu window) | `buildWan` di `lib/wan.ts` | target, margin, 480p/720p, relight, seed, bagian video; window ke-2 dst. dibuat per request |
 | Advanced (Standard) | `advanced` | `advanced.api.json` (84) | `pruneAdvanced` di `lib/advanced.ts` | 1–4 foto, role, hat fix, No lip-sync, dll. |
 | Advanced → One pass per person | `advanced_maxq` | `advanced_maxq.api.json` (98) | `pruneAdvanced` | tepat 2 foto, dua pass H3 per klip |
 | Advanced → Montage | `montage` | `montage.api.json` (95) | `pruneMontage` di `lib/montage.ts` | dengan atau tanpa review dari Find people |
@@ -187,7 +188,7 @@ Saya memetakan **103 tipe node**. Isinya semua yang ada di 14 graph, ditambah no
 | `D3voz/comfyui-h3-oneclick-swap` | 24 node `H3*`: semua Plan, mask, mannequin, labeling, montage, face chunk/join, penempatan objek, soundtrack |
 | `ethanfel/ComfyUI-MiniMaxH3-Context-Loop` | 14 node `MiniMaxH3Chain*` / `MiniMaxH3Contex*` (loop klip, checkpoint, assembly) |
 | `Adudeguyman/...-PromptBuilder` | `MiniMaxH3FantasticVideoEditLatent` |
-| `kijai/ComfyUI-KJNodes` | `GrowMaskWithBlur`, `ImageAndMaskPreview`, `VRAM_Debug` |
+| `kijai/ComfyUI-KJNodes` | `GrowMaskWithBlur`, `ImageAndMaskPreview`, `VRAM_Debug`; Wan: `BlockifyMask`, `DrawMaskOnImage` |
 | `Kosinkadink/ComfyUI-VideoHelperSuite` | `VHS_LoadVideo`, `VHS_SelectEveryNthImage`, `VHS_VideoCombine` |
 | `Carasibana/ComfyUI-H3-FaceRefine` | `H3FaceTrackCrop`, `H3FaceMaskSAM`, `H3FaceStitch` |
 | `ltdrdata/ComfyUI-Impact-Pack` | `SAMLoader` |
@@ -195,7 +196,8 @@ Saya memetakan **103 tipe node**. Isinya semua yang ada di 14 graph, ditambah no
 | `D3voz/comfyui-image-detail-contrast` | `ImageDetailContrast` |
 | `orion4d/Orion4D_FXMax` | `Orion4D_FXMax_DCTLToneMapper` |
 | `Enderfga/SolarRenderer` | 4 node `SolarRenderer*`. Ada di subfolder `comfyui/`, tetapi `__init__.py` di root memuatnya, jadi clone di root sudah benar |
-| `Fannovel16/comfyui_controlnet_aux` | `Metric3D-NormalMapPreprocessor` |
+| `Fannovel16/comfyui_controlnet_aux` | `Metric3D-NormalMapPreprocessor`; Wan: `DWPreprocessor` (dipasang dengan `WITH_PICTURE=1` atau `WITH_WAN=1`) |
+| `custom_nodes/ComfyUI-Openjutsu` (repo ini) | `OpenjutsuResumePoint`; Wan: `OpenjutsuMainPersonMask` |
 | `xmarre/ComfyUI-Spectrum-MiniMax-H3` | `SpectrumApplyMiniMaxH3`. Hanya untuk Acceleration → Spectrum. **Tidak dipasang `setup.sh`** |
 | `D3voz/comfyui-websocket-reconnect-fix` | tidak ada node, hanya route |
 
@@ -384,6 +386,51 @@ Pada 30 November, swap 30 detik yang sama selesai dengan `--fast-disk` dan `--ca
 File buatan saya sudah saya perbaiki supaya sesuai tabel ini: komentar di `scripts/linux/setup.sh` dan `start.sh`, `docs/linux-gpu.md`, notebook, dan baris di `CUSTOM_NODES_REPORT.md`.
 
 ---
+
+## 8b. Wan 2.2 Animate sebagai model kedua untuk Simple (30 November 2026)
+
+### Riset yang dipakai
+
+- **[V]** ComfyUI v0.43.2 (versi yang dipasang `setup.sh`) punya `WanAnimateToVideo` di core. Input-nya: `reference_image`, `face_video`, `pose_video`, `background_video`, `character_mask`, `continue_motion`, `video_frame_offset`. Jadi mode replacement (karakter ditempel ke video asli) jalan dengan node bawaan. Sumber: `comfy_extras/nodes_wan.py` di tag v0.43.2.
+- **[V]** `WanAnimate2ToVideo` (Wan Animate 2, Agustus 2026) tidak punya input background atau mask, jadi background-nya dibuat ulang. Karena itu tidak dipakai untuk swap.
+- **[V]** Template resmi Comfy `video_wan2_2_14B_animate.json` (repo `Comfy-Org/workflow_templates`) dibaca node per node:
+  - DWPose dua kali (wajah saja, lalu badan dan tangan);
+  - GrowMask 10 lalu BlockifyMask 32 untuk mask karakter;
+  - DrawMaskOnImage hitam untuk background;
+  - LoRA lightx2v, lalu relight, lalu ModelSamplingSD3 shift 8;
+  - KSampler 6 step, cfg 1, euler/simple;
+  - window 77 frame dengan `continue_motion` 5 frame, output 16 fps.
+- **[V]** Swapjutsu (`jutsuhq/swapjutsu-seedance-character-swap`) dan Kawarimi (`jutsuhq/kawarimi-local-character-swap`) memakai template yang sama. Yang dibaca: README, workflow JSON, `docs/COMFY_API.md` Swapjutsu, dan `docs/RENDER.md` Kawarimi.
+- **[V, klaim Kawarimi]** Hasil ukur Kawarimi yang dipakai:
+  - `WanAnimateToVideo` memotong foto karakter ke rasio frame (center crop). Foto potret jadi tinggal badan, dan render pertama mereka mengarang orang lain.
+  - Mask yang diperbesar menaikkan kemiripan CLIP dari 0,453 ke 0,591.
+  - Foto karakter besar (1280 px) jauh lebih mirip daripada cutout kecil (161×382).
+  - Anchor frame pertama dengan Qwen-Image-Edit hasilnya campur, jadi tidak dipakai.
+- **[V]** Nama dan path model dicek lewat API Hugging Face, dan setiap URL download menjawab 302:
+  - `Comfy-Org/Wan-2.2` (dulu `Wan_2.2_ComfyUI_Repackaged`): `wan2.2_animate_14B_int8_convrot` 18,4 GB dan relight LoRA 1,4 GB;
+  - `Comfy-Org/Wan-2.1`: umT5 fp8 6,7 GB, `clip_vision_h` 1,3 GB, VAE 0,25 GB;
+  - `Kijai/WanVideo_comfy`: LoRA lightx2v 0,74 GB.
+
+### Yang dibuat
+
+- `workflows/wan.api.json`, ditulis oleh `workflows/build/openjutsu_wan_build.py`. Isinya template di atas dengan tiga perubahan:
+  - mask dari SAM 3.1 dan node baru **Openjutsu Main Person Mask**;
+  - foto karakter dimasukkan utuh ke frame di atas latar putih (`ResizeAndPadImage`), bukan di-crop;
+  - frame dimuat pada ukuran render, dan soundtrack asli dipasang lagi.
+- **Openjutsu Main Person Mask** (`custom_nodes/ComfyUI-Openjutsu/main_person.py`). H3 People Mask dengan `max_people=1` hanya menyimpan satu track terbesar. Itu cukup untuk klip H3 beberapa detik, tapi untuk bagian 30 s sekaligus, kalau SAM kehilangan orangnya lalu menemukannya lagi sebagai track baru, sisa bagian tidak ter-swap.
+  - Node baru memakai track terbesar, ditambah track lain yang muncul hampir hanya saat track terpilih tidak ada (tumpang tindih ≤ 10% frame) dan ukurannya tidak jauh lebih kecil (≥ 10% luas per frame).
+  - Headroom dan hold memakai `person_mask` dari pack H3 itu sendiri.
+- `lib/wan.ts` menambah window ke-2 dst. (satu per 72 frame), mengatur ukuran, dan menggabungkan window dengan `BatchImagesNode`. Hasilnya dipotong ke jumlah frame yang dimuat (`frame_count` VHS).
+- Batas bagian: 30 s di 480p (sama dengan Swapjutsu dan Kawarimi), 15 s di 720p.
+  - **[S]** Ini dari hitungan, bukan pengukuran. Setiap frame ada sekitar delapan kali di RAM sebagai float32: kira-kira 19 GB untuk 30 s di 480p, dan 2,25 kali itu di 720p, belum termasuk model.
+- `setup.sh` dan notebook: opsi `WITH_WAN` (default mati), kira-kira 29 GB unduhan.
+
+### Status verifikasi
+
+- **[V]** Lokal: 150 tes app lulus, plus 7 kasus pilihan track. Tesnya mencakup rencana window, graph per window, batas panjang, alur job lewat fake proxy, dan setup check.
+- **[V]** Browser dengan backend palsu: pilihan model, pengaturan Wan, peringatan foto kecil, progres "Window 2 of 3", dan layout mobile.
+- **[B]** CI Linux akan menjalankan node Main Person Mask dengan ComfyUI dan pack H3 asli, lalu meminta ComfyUI memvalidasi graph Wan 2 window (POST `/prompt`). Hasilnya dicatat di sini setelah run.
+- **[B]** Belum dijalankan di GPU: kecepatan dan RAM di L4, dan kualitas dibanding H3. Belum diketahui juga apakah LoRA bekerja di file int8_convrot Wan seperti di H3.
 
 ## 9. Kalau mau memodifikasi, menambah, atau menggabungkan dengan app lain
 

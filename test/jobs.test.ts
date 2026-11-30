@@ -265,6 +265,38 @@ test("swap and check videos load at the job's size from the page's source size; 
   assert.deepEqual(await loaded({ mode: "face", ...hd, style: "photo", seed: "1", clip_seconds: "6", steps: "8", model: "base.safetensors", video: mp4(), picture: png() }), [0, 0]);
 });
 
+test("a Wan swap is one job over the part in windows, and needs the part's length and the video's size", async () => {
+  type Node = { class_type: string; inputs: Record<string, unknown> };
+  const WAN = { mode: "wan", resolution: "480p", seed: "5", margin: "normal", target: "person", source_width: "1920", source_height: "1080", start: "1.00", length: "12.00" };
+  const rejected = async (fields: Record<string, string>, message: RegExp) => {
+    const response = await post({ ...WAN, ...fields, video: mp4(), picture: png() });
+    assert.equal(response.status, 400);
+    assert.match((await response.json()).error, message);
+  };
+  await rejected({ length: "0" }, /video's length/);
+  await rejected({ source_width: "" }, /video's size/);
+  await rejected({ length: "31" }, /up to 30 s at 480p/);
+  await rejected({ length: "16", resolution: "720p" }, /up to 15 s at 720p/);
+  await rejected({ resolution: "736p" }, /480p or 720p/);
+
+  const response = await post({ ...WAN, video: mp4(), picture: png() });
+  assert.equal(response.status, 202, JSON.stringify(await response.clone().json()));
+  const body = await response.json();
+  proxy.finish(body.id, "canceled");
+  assert.equal(body.resumable, undefined, "a Wan job has no clips to resume");
+  const workflow = proxy.jobs.get(body.id)!.workflow as Record<string, Node>;
+  // 12 s at 16 fps is 192 frames: windows of 77 and 77 cover 149, and the last repeats 5 for the 43 left, rounded up to 49.
+  assert.deepEqual(Object.keys(workflow).filter((id) => id.endsWith("_anim")).map((id) => workflow[id].inputs.length), [77, 77, 49]);
+  assert.deepEqual([workflow["1"].inputs.skip_first_frames, workflow["1"].inputs.frame_load_cap], [16, 192]);
+  assert.equal(workflow.w3_sample.inputs.seed, 5);
+  assert.ok(workflow["16"], "relight is on unless the page turns it off");
+  // The soundtrack reaches the video through the pack's silence fallback, as in every other workflow.
+  assert.deepEqual(workflow["32"].inputs.audio, ["1_soundtrack", 0]);
+  assert.equal(workflow["1_soundtrack"].class_type, "H3SoundtrackOrSilence");
+  assert.notEqual(workflow["1"].inputs.video, "", "the video is uploaded");
+  assert.notEqual(workflow["3"].inputs.image, "", "the picture is uploaded");
+});
+
 test("a polled running job brings its latest progress and mask preview, read from the proxy's event stream here", async () => {
   const response = await post({ ...SIMPLE, video: mp4(), picture: png() });
   assert.equal(response.status, 202);

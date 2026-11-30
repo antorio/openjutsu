@@ -1,0 +1,540 @@
+{
+  "1": {
+    "inputs": {
+      "video": "",
+      "force_rate": 16,
+      "custom_width": 0,
+      "custom_height": 0,
+      "frame_load_cap": 0,
+      "skip_first_frames": 0,
+      "select_every_nth": 1,
+      "format": "None"
+    },
+    "class_type": "VHS_LoadVideo",
+    "_meta": {
+      "title": "Source video"
+    }
+  },
+  "2": {
+    "inputs": {
+      "upscale_method": "lanczos",
+      "width": 832,
+      "height": 480,
+      "crop": "center",
+      "image": [
+        "1",
+        0
+      ]
+    },
+    "class_type": "ImageScale",
+    "_meta": {
+      "title": "Frames at the render size"
+    }
+  },
+  "3": {
+    "inputs": {
+      "image": ""
+    },
+    "class_type": "LoadImage",
+    "_meta": {
+      "title": "Picture 1"
+    }
+  },
+  "4": {
+    "inputs": {
+      "target_width": 832,
+      "target_height": 480,
+      "padding_color": "white",
+      "interpolation": "lanczos",
+      "image": [
+        "3",
+        0
+      ]
+    },
+    "class_type": "ResizeAndPadImage",
+    "_meta": {
+      "title": "Character fitted into the frame"
+    }
+  },
+  "5": {
+    "inputs": {
+      "ckpt_name": "sam3.1_multiplex_fp16.safetensors"
+    },
+    "class_type": "CheckpointLoaderSimple",
+    "_meta": {
+      "title": "SAM 3.1"
+    }
+  },
+  "6": {
+    "inputs": {
+      "text": "person",
+      "clip": [
+        "5",
+        1
+      ]
+    },
+    "class_type": "CLIPTextEncode",
+    "_meta": {
+      "title": "SAM: what to replace"
+    }
+  },
+  "7": {
+    "inputs": {
+      "detection_threshold": 0.35,
+      "max_objects": 0,
+      "detect_interval": 1,
+      "images": [
+        "2",
+        0
+      ],
+      "model": [
+        "5",
+        0
+      ],
+      "conditioning": [
+        "6",
+        0
+      ]
+    },
+    "class_type": "SAM3_VideoTrack",
+    "_meta": {
+      "title": "SAM 3.1 track every person"
+    }
+  },
+  "8": {
+    "inputs": {
+      "headroom": 0.1,
+      "hold_frames": 2,
+      "overlap": 0.1,
+      "track_data": [
+        "7",
+        0
+      ]
+    },
+    "class_type": "OpenjutsuMainPersonMask",
+    "_meta": {
+      "title": "Main person (+ headroom)"
+    }
+  },
+  "9": {
+    "inputs": {
+      "expand": 34,
+      "incremental_expandrate": 0,
+      "tapered_corners": true,
+      "flip_input": false,
+      "blur_radius": 0,
+      "lerp_alpha": 1,
+      "decay_factor": 1,
+      "fill_holes": true,
+      "mask": [
+        "8",
+        0
+      ]
+    },
+    "class_type": "GrowMaskWithBlur",
+    "_meta": {
+      "title": "Grow mask"
+    }
+  },
+  "10": {
+    "inputs": {
+      "block_size": 32,
+      "masks": [
+        "9",
+        0
+      ]
+    },
+    "class_type": "BlockifyMask",
+    "_meta": {
+      "title": "Character area in 32 px blocks"
+    }
+  },
+  "11": {
+    "inputs": {
+      "color": "0, 0, 0",
+      "image": [
+        "2",
+        0
+      ],
+      "mask": [
+        "10",
+        0
+      ]
+    },
+    "class_type": "DrawMaskOnImage",
+    "_meta": {
+      "title": "Background (character area blacked out)"
+    }
+  },
+  "12": {
+    "inputs": {
+      "detect_hand": "disable",
+      "detect_body": "disable",
+      "detect_face": "enable",
+      "image": [
+        "2",
+        0
+      ],
+      "resolution": 480,
+      "bbox_detector": "yolox_l.onnx",
+      "pose_estimator": "dw-ll_ucoco_384_bs5.torchscript.pt",
+      "scale_stick_for_xinsr_cn": "disable"
+    },
+    "class_type": "DWPreprocessor",
+    "_meta": {
+      "title": "DWPose: faces"
+    }
+  },
+  "13": {
+    "inputs": {
+      "detect_hand": "enable",
+      "detect_body": "enable",
+      "detect_face": "disable",
+      "image": [
+        "2",
+        0
+      ],
+      "resolution": 480,
+      "bbox_detector": "yolox_l.onnx",
+      "pose_estimator": "dw-ll_ucoco_384_bs5.torchscript.pt",
+      "scale_stick_for_xinsr_cn": "disable"
+    },
+    "class_type": "DWPreprocessor",
+    "_meta": {
+      "title": "DWPose: bodies and hands"
+    }
+  },
+  "14": {
+    "inputs": {
+      "unet_name": "wan2.2_animate_14B_int8_convrot.safetensors",
+      "weight_dtype": "default"
+    },
+    "class_type": "UNETLoader",
+    "_meta": {
+      "title": "Wan 2.2 Animate"
+    }
+  },
+  "15": {
+    "inputs": {
+      "lora_name": "lightx2v_I2V_14B_480p_cfg_step_distill_rank64_bf16.safetensors",
+      "strength_model": 1,
+      "model": [
+        "14",
+        0
+      ]
+    },
+    "class_type": "LoraLoaderModelOnly",
+    "_meta": {
+      "title": "LightX2V speed LoRA"
+    }
+  },
+  "16": {
+    "inputs": {
+      "lora_name": "wan2.2_animate_14B_relight_lora_bf16.safetensors",
+      "strength_model": 1,
+      "model": [
+        "15",
+        0
+      ]
+    },
+    "class_type": "LoraLoaderModelOnly",
+    "_meta": {
+      "title": "Relight LoRA"
+    }
+  },
+  "17": {
+    "inputs": {
+      "shift": 8,
+      "model": [
+        "16",
+        0
+      ]
+    },
+    "class_type": "ModelSamplingSD3",
+    "_meta": {
+      "title": "Model sampling"
+    }
+  },
+  "18": {
+    "inputs": {
+      "clip_name": "umt5_xxl_fp8_e4m3fn_scaled.safetensors",
+      "type": "wan",
+      "device": "default"
+    },
+    "class_type": "CLIPLoader",
+    "_meta": {
+      "title": "Wan text encoder"
+    }
+  },
+  "19": {
+    "inputs": {
+      "text": "The character moves naturally in the scene.",
+      "clip": [
+        "18",
+        0
+      ]
+    },
+    "class_type": "CLIPTextEncode",
+    "_meta": {
+      "title": "Prompt"
+    }
+  },
+  "20": {
+    "inputs": {
+      "text": "色调艳丽，过曝，静态，细节模糊不清，字幕，风格，作品，画作，画面，静止，整体发灰，最差质量，低质量，JPEG压缩残留，丑陋的，残缺的，多余的手指，画得不好的手部，画得不好的脸部，畸形的，毁容的，形态畸形的肢体，手指融合，静止不动的画面，杂乱的背景，三条腿，背景人很多，倒着走",
+      "clip": [
+        "18",
+        0
+      ]
+    },
+    "class_type": "CLIPTextEncode",
+    "_meta": {
+      "title": "Negative prompt"
+    }
+  },
+  "21": {
+    "inputs": {
+      "vae_name": "wan_2.1_vae.safetensors"
+    },
+    "class_type": "VAELoader",
+    "_meta": {
+      "title": "Wan VAE"
+    }
+  },
+  "22": {
+    "inputs": {
+      "clip_name": "clip_vision_h.safetensors"
+    },
+    "class_type": "CLIPVisionLoader",
+    "_meta": {
+      "title": "CLIP vision"
+    }
+  },
+  "23": {
+    "inputs": {
+      "crop": "none",
+      "clip_vision": [
+        "22",
+        0
+      ],
+      "image": [
+        "3",
+        0
+      ]
+    },
+    "class_type": "CLIPVisionEncode",
+    "_meta": {
+      "title": "CLIP vision of the character"
+    }
+  },
+  "w1_anim": {
+    "inputs": {
+      "width": 832,
+      "height": 480,
+      "length": 77,
+      "batch_size": 1,
+      "continue_motion_max_frames": 5,
+      "video_frame_offset": 0,
+      "positive": [
+        "19",
+        0
+      ],
+      "negative": [
+        "20",
+        0
+      ],
+      "vae": [
+        "21",
+        0
+      ],
+      "clip_vision_output": [
+        "23",
+        0
+      ],
+      "reference_image": [
+        "4",
+        0
+      ],
+      "face_video": [
+        "12",
+        0
+      ],
+      "pose_video": [
+        "13",
+        0
+      ],
+      "background_video": [
+        "11",
+        0
+      ],
+      "character_mask": [
+        "10",
+        0
+      ]
+    },
+    "class_type": "WanAnimateToVideo",
+    "_meta": {
+      "title": "Wan: window inputs"
+    }
+  },
+  "w1_sample": {
+    "inputs": {
+      "seed": 0,
+      "steps": 6,
+      "cfg": 1,
+      "sampler_name": "euler",
+      "scheduler": "simple",
+      "denoise": 1,
+      "model": [
+        "17",
+        0
+      ],
+      "positive": [
+        "w1_anim",
+        0
+      ],
+      "negative": [
+        "w1_anim",
+        1
+      ],
+      "latent_image": [
+        "w1_anim",
+        2
+      ]
+    },
+    "class_type": "KSampler",
+    "_meta": {
+      "title": "Wan: generate the window"
+    }
+  },
+  "w1_trim": {
+    "inputs": {
+      "samples": [
+        "w1_sample",
+        0
+      ],
+      "trim_amount": [
+        "w1_anim",
+        3
+      ]
+    },
+    "class_type": "TrimVideoLatent",
+    "_meta": {
+      "title": "Wan: drop the reference frame"
+    }
+  },
+  "w1_decode": {
+    "inputs": {
+      "samples": [
+        "w1_trim",
+        0
+      ],
+      "vae": [
+        "21",
+        0
+      ]
+    },
+    "class_type": "VAEDecode",
+    "_meta": {
+      "title": "Wan: decode the window"
+    }
+  },
+  "w1_frames": {
+    "inputs": {
+      "batch_index": [
+        "w1_anim",
+        4
+      ],
+      "length": 4096,
+      "image": [
+        "w1_decode",
+        0
+      ]
+    },
+    "class_type": "ImageFromBatch",
+    "_meta": {
+      "title": "Wan: new frames of the window"
+    }
+  },
+  "30": {
+    "inputs": {
+      "images.image0": [
+        "w1_frames",
+        0
+      ]
+    },
+    "class_type": "BatchImagesNode",
+    "_meta": {
+      "title": "Join the windows"
+    }
+  },
+  "31": {
+    "inputs": {
+      "batch_index": 0,
+      "length": [
+        "1",
+        1
+      ],
+      "image": [
+        "30",
+        0
+      ]
+    },
+    "class_type": "ImageFromBatch",
+    "_meta": {
+      "title": "The part's frames"
+    }
+  },
+  "32": {
+    "inputs": {
+      "frame_rate": 16,
+      "loop_count": 0,
+      "filename_prefix": "openjutsu_wan/wan",
+      "format": "video/h264-mp4",
+      "pix_fmt": "yuv420p",
+      "crf": 19,
+      "save_metadata": false,
+      "trim_to_audio": false,
+      "pingpong": false,
+      "save_output": true,
+      "images": [
+        "31",
+        0
+      ],
+      "audio": [
+        "1",
+        2
+      ]
+    },
+    "class_type": "VHS_VideoCombine",
+    "_meta": {
+      "title": "Swapped video"
+    }
+  },
+  "33": {
+    "inputs": {
+      "batch_index": 0,
+      "length": 1,
+      "image": [
+        "11",
+        0
+      ]
+    },
+    "class_type": "ImageFromBatch",
+    "_meta": {
+      "title": "Preview frame"
+    }
+  },
+  "34": {
+    "inputs": {
+      "images": [
+        "33",
+        0
+      ]
+    },
+    "class_type": "PreviewImage",
+    "_meta": {
+      "title": "Regenerated area (black)"
+    }
+  }
+}

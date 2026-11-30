@@ -5,6 +5,7 @@
 //   node scripts/linux/check.mjs http://127.0.0.1:3000
 //
 // Exits 1 when a mode lacks custom nodes, or when a model in REQUIRED_MODELS (space-separated file names) is missing.
+// With WITH_WAN=1, as for setup.sh, Wan 2.2 Animate is checked too.
 const [address, password = ""] = process.argv.slice(2);
 if (!address) {
   console.error("Usage: node scripts/linux/check.mjs <app address> [password]");
@@ -38,6 +39,8 @@ const modes = {
   "Fix faces": { kind: "face", settings: { style: "mouth", seed: 0, chunkSeconds: 6.5 }, model },
   "Fix colours": { kind: "color", settings: { detail: -0.2, tone } },
 };
+// Wan 2.2 Animate is installed only with WITH_WAN=1 (setup.sh), so it is checked only then.
+if (process.env.WITH_WAN === "1") modes["Wan 2.2 Animate"] = { kind: "wan", settings: { target: "person", margin: "normal", resolution: "480p", relight: true, seed: 0 } };
 
 async function setup(selection) {
   for (let attempt = 1; ; attempt++) {

@@ -24,7 +24,7 @@ Choose according to available VRAM and leave room for image/video context and wo
 
 ## Modes
 
-- **Simple motion transfer**: available. One character replaces the main person (the one who fills the most of the frame). Runs `workflows/simple.api.json`, exported from `H3 One-Click Single Swap (DMAD 6 step).json`.
+- **Simple motion transfer**: available. One character replaces the main person (the one who fills the most of the frame). Runs `workflows/simple.api.json`, exported from `H3 One-Click Single Swap (DMAD 6 step).json`. **Model → Wan 2.2 Animate** generates with [Wan 2.2 Animate](https://huggingface.co/Wan-AI/Wan2.2-Animate-14B) in its replacement mode instead (see [Wan 2.2 Animate](#wan-22-animate)). Runs `workflows/wan.api.json`, written by `workflows/build/openjutsu_wan_build.py`.
 - **Advanced motion transfer**: available. 1–4 characters, each with an optional role; every tracked person is matched to a role per shot, and people without a character stay untouched. Runs `workflows/advanced.api.json`, exported from `H3 One-Click Advanced Swap (DMAD 6 step).json`; **One pass per person** (two characters) runs `workflows/advanced_maxq.api.json`.
 - **Object swap**: available. **Change** what SAM tracks (hair, a jacket, a car) into what you describe or show in a picture; **Remove** it; or change the **Background** around it (`person` stays). Only that area is regenerated. Runs `workflows/object.api.json`, exported from `H3 One-Click Object Swap (DMAD 6 step).json`.
 - **From picture** (under Object swap): FLUX prepares the character in the raw video frame's pose and body cut while keeping the character picture's background. Review or regenerate the image, then choose **Use this image** to set the video length, video and motion-reference resolutions, models, LoRAs, steps and seed. SolarRenderer defaults to four steps with a selectable rank-384 or rank-64 four-step/control pair and supports up to 15 seconds, like the native H3 renderer. SolarRenderer clips longer than six seconds can take considerably longer to render, especially at higher resolutions; see the workflow requirements for the extended-silence node fix. Both LoRA file pickers support `models/loras` and its subfolders. **Use this image** also has the visual describer watch the part and write what happens (actions, held objects, expressions), then rewrite it for the prepared picture; check and edit that video description before rendering. **Render video** reuses the saved preview with normal-map motion guidance, the video description and the source soundtrack, in one clip without a context loop. H3 rounds the requested length down to its valid frame grid. **Relight** (off by default) changes the light in the same FLUX pass: pick one of seventeen looks, each shown with an example picture, or describe your own light. FLUX then sees only your picture, and the Qwen 3.5 9B prompt upsampler reads the pose from the video frame. Magenta club and Teal lasers mostly recolour the background. **Relight the video's own person** skips the character picture: FLUX relights the video frame itself, keeping its person, pose and setting. See [the workflow requirements](workflows/picture/README.md).
@@ -45,8 +45,8 @@ Install these into `ComfyUI/custom_nodes` (ComfyUI Manager finds the first three
 | [SolarRenderer](https://github.com/Enderfga/SolarRenderer/tree/main/comfyui) | From picture: SolarRenderer LoRA loading, conditioning and four-step sampling |
 | [ComfyUI-MiniMaxH3-Context-Loop](https://github.com/ethanfel/ComfyUI-MiniMaxH3-Context-Loop) 0.7.3+ | clip loop, checkpoints, final assembly |
 | [ComfyUI-Fantastic-MiniMaxH3-PromptBuilder](https://github.com/Adudeguyman/ComfyUI-Fantastic-MiniMaxH3-PromptBuilder) | masked video-edit latent |
-| [ComfyUI-KJNodes](https://github.com/kijai/ComfyUI-KJNodes) | Grow Mask With Blur; From picture: VRAM cleanup |
-| [comfyui_controlnet_aux](https://github.com/Fannovel16/comfyui_controlnet_aux) | From picture: Metric3D normal maps |
+| [ComfyUI-KJNodes](https://github.com/kijai/ComfyUI-KJNodes) | Grow Mask With Blur; From picture: VRAM cleanup; Wan: Blockify Mask, Draw Mask On Image |
+| [comfyui_controlnet_aux](https://github.com/Fannovel16/comfyui_controlnet_aux) | From picture: Metric3D normal maps; Wan: DWPose (it downloads its two detectors from Hugging Face on first use) |
 | [ComfyUI-VideoHelperSuite](https://github.com/Kosinkadink/ComfyUI-VideoHelperSuite) | video loading |
 | [comfyui-h3-oneclick-swap](https://github.com/D3voz/comfyui-h3-oneclick-swap) | swap and object plans, people and role masks, grey mannequins, track labelling, cut finder, shot list, face-fix chunks |
 | [ComfyUI-H3-FaceRefine](https://github.com/Carasibana/ComfyUI-H3-FaceRefine) | Fix faces: face tracking and cropping, SAM face masks, pasting back |
@@ -55,7 +55,7 @@ Install these into `ComfyUI/custom_nodes` (ComfyUI Manager finds the first three
 | [comfyui-image-detail-contrast](https://github.com/D3voz/comfyui-image-detail-contrast) | Fix colours: Image Detail Contrast |
 | [Orion4D_FXMax](https://github.com/orion4d/Orion4D_FXMax) | Fix colours: DCTL Tone Mapper and its presets |
 | [comfyui-websocket-reconnect-fix](https://github.com/D3voz/comfyui-websocket-reconnect-fix) | every job: keeps live progress coming after the proxy reconnects to ComfyUI (adds no nodes) |
-| `custom_nodes/ComfyUI-Openjutsu` in this repository (copy or link the folder) | optional: generating again continues after the clips an earlier run saved |
+| `custom_nodes/ComfyUI-Openjutsu` in this repository (copy or link the folder) | generating again continues after the clips an earlier run saved; Wan: Main Person Mask (required) |
 
 Restart ComfyUI after installing them.
 
@@ -76,6 +76,17 @@ For **From picture → SolarRenderer**, download [solarrenderer_4step_lora.safet
 | `ultralytics/bbox`, `ultralytics/segm` | `face_yolov8m.pt`, `person_yolov8m-seg.pt` ([Bingsu/adetailer](https://huggingface.co/Bingsu/adetailer)), for Fix faces |
 | `sams` | `sam_vit_b_01ec64.pth`, for Fix faces |
 | `insightface/models` | `buffalo_l` (InsightFace downloads it on first use), for Fix faces |
+
+For **Wan 2.2 Animate** (about 29 GB; `setup.sh` gets them with `WITH_WAN=1`):
+
+| Folder in `ComfyUI/models` | File | From |
+| --- | --- | --- |
+| `diffusion_models` | `wan2.2_animate_14B_int8_convrot.safetensors` | `Comfy-Org/Wan-2.2` |
+| `loras` | `wan2.2_animate_14B_relight_lora_bf16.safetensors` | `Comfy-Org/Wan-2.2` |
+| `loras` | `lightx2v_I2V_14B_480p_cfg_step_distill_rank64_bf16.safetensors` | `Kijai/WanVideo_comfy` (`Lightx2v/`) |
+| `text_encoders` | `umt5_xxl_fp8_e4m3fn_scaled.safetensors` | `Comfy-Org/Wan-2.1` |
+| `clip_vision` | `clip_vision_h.safetensors` | `Comfy-Org/Wan-2.1` |
+| `vae` | `wan_2.1_vae.safetensors` | `Comfy-Org/Wan-2.1` |
 
 ## Run it locally
 
@@ -157,6 +168,16 @@ Object swap uses the same masked edit for the tracked things; SAM 3 tracks each 
 
 Fix faces works on the face, not the frame. H3 Face Track + Crop follows the face of the person in the photo over the whole video (InsightFace picks them out when there are several) and crops it to 512×512, so a face a few dozen pixels tall fills the canvas. H3 Face Fix Chunks splits the crops into independent chunks (6.5 s by default, overlapping by at least 1 s) and outputs them as lists, so ComfyUI runs the H3 nodes once per chunk. Each chunk is a masked edit: only the SAM face mask is regenerated with the photo as reference, while the hair, ears, collar and background around it stay, which keeps the new face from sliding against the head. For Follow the mouth, a blurred copy of the crop is the motion reference. H3 Face Fix Join crossfades the chunk overlaps and lowers the per-frame paste weight where the face is large, and H3 Face Stitch pastes the face back through a slightly smaller mask with the original soundtrack. The chunks are not chained through the context loop: each one starts from the swap's own frames, so colours do not drift. `lib/face.ts` removes the blurred face for Match the photo and sets the seed and chunk length.
 
+### Wan 2.2 Animate
+
+Simple motion transfer can generate with Wan 2.2 Animate (Alibaba's Wan team, Apache-2.0) instead of H3: choose **Model → Wan 2.2 Animate** under Settings. `workflows/wan.api.json` is Comfy's own Wan 2.2 Animate template in its replacement mode (`Comfy-Org/workflow_templates`, `video_wan2_2_14B_animate.json`): DWPose draws the faces and the bodies, the character area is blacked out of the background in 32 px blocks, and Wan, with the LightX2V speed LoRA at 6 steps and the relight LoRA, makes the video in windows of 77 frames, each window after the first continuing from the last 5 frames of the one before. [Swapjutsu](https://github.com/jutsuhq/swapjutsu-seedance-character-swap) and [Kawarimi](https://github.com/jutsuhq/kawarimi-local-character-swap) use the same template. Openjutsu's changes:
+
+- SAM 3.1 tracks the person instead of the template's clicked points and SAM 2. **Openjutsu Main Person Mask** keeps the main person over the whole part: the largest track, and every other track that is on screen mostly while none of theirs is and is not much smaller, which is the same person after SAM lost and found them again. H3 People Mask keeps one track, which is enough for a few-second H3 clip but would leave the rest of a 30 s part unswapped. The mask then grows by the mask margin, as Check mask shows it. Check mask itself still keeps H3's one largest track, so where SAM lost the person it can show less than Wan replaces.
+- The character picture is fitted whole into the frame on white. `WanAnimateToVideo` scales its reference to the frame with a centre crop, which cut a portrait character down to its torso in Kawarimi's tests.
+- The frames load at the render size (480 or 720 px on the short side, the long side in steps of 16), and the result gets the part's own soundtrack back.
+
+`lib/wan.ts` adds the windows, one more for every 72 frames, sets the sizes and joins the windows. The result is 16 fps, as in the template. A part can be up to 30 s at 480p, as in Swapjutsu and Kawarimi, and 15 s at 720p: every frame of the part stays in RAM about eight times over as float32 (the frames, the background, the two pose videos, the windows, the result), by estimate about 19 GB for 30 s at 480p and 2.25 times that at 720p, beside the models. There is no clip loop, so a stopped run starts over. Wan does not hear the soundtrack: the mouth and expressions follow the face in the video. Kawarimi measured that a large character picture matters most (1280 px against a 161×382 cutout), so the page asks for one of 1024 px or more. Not measured yet: speed and memory on Colab's L4, and quality against H3.
+
 The swap workflows are built by the scripts in `workflows/build/`: `oneclick_single_build.js` (Simple), `oneclick_advanced_build.js` (Advanced; set `globalThis.H3_MAX_QUALITY = true` first for One pass per person), and `oneclick_object_build.js`. To rebuild one, open ComfyUI in the browser with an empty workflow tab (each script clears the active tab), run `const app = window.comfyAPI.app.app;` in the developer console, paste the script, enable its optional groups (hat fix, No lip-sync) where the export needs them, export **Workflow (API)** and replace the matching `workflows/*.api.json`. Fix faces is written by `python workflows/build/openjutsu_face_build.py`. If node ids change, update `NODES` in `lib/simple.ts`. `npm test` checks the pruning against the exports.
 
 ## Run it on a Linux GPU (Colab, RunPod, Vast.ai)
@@ -199,4 +220,4 @@ Notes:
 
 ## License
 
-MIT, see [`LICENSE`](LICENSE). Model licences are separate. Fix faces depends on InsightFace `buffalo_l`, which is licensed for non-commercial research only, and on the Ultralytics YOLO weights from Bingsu/adetailer, which are AGPL-3.0.
+MIT, see [`LICENSE`](LICENSE). Model licences are separate; Wan 2.2 Animate is Apache-2.0. Fix faces depends on InsightFace `buffalo_l`, which is licensed for non-commercial research only, and on the Ultralytics YOLO weights from Bingsu/adetailer, which are AGPL-3.0.

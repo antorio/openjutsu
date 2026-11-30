@@ -1,6 +1,7 @@
 import { apiAccess, HttpError, IMAGE_SIGNATURE, readFormData, StoredFile, VIDEO_SIGNATURE } from "../../../lib/http.ts";
 import { NextResponse } from "next/server";
-import { listModels, submitAdvanced, submitColor, submitFace, submitFit, submitMask, submitMontage, submitObject, submitPeople, submitSimple } from "../../../lib/comfy.ts";
+import { listModels, submitAdvanced, submitColor, submitFace, submitFit, submitMask, submitMontage, submitObject, submitPeople, submitSimple, submitWan } from "../../../lib/comfy.ts";
+import { WAN_MAX_SECONDS, WAN_RESOLUTIONS, type WanResolution, type WanSettings } from "../../../lib/wan.ts";
 import { TRACKS_FILE, type Label } from "../../../lib/montage.ts";
 import { DEFAULT_TONE, DETAIL, TONE_MODES, TONE_RANGES, type ColorSettings, type ToneMode, type ToneSettings, type ToneValue } from "../../../lib/color.ts";
 import { CHUNK_SECONDS, FACE_STYLES, type FaceSettings, type FaceStyle } from "../../../lib/face.ts";
@@ -170,6 +171,23 @@ function parseSimple(form: FormData) {
   return { picture, settings };
 }
 
+// Wan swaps the whole part in one job, so it needs the part's length (the page sends it for the whole video too) and the
+// video's size, and takes up to WAN_MAX_SECONDS.
+function parseWan(form: FormData, section: Section, source: Size | null) {
+  const picture = parsePicture(form.get("picture"));
+  if (!source) throw new Error("Could not read the video's size. Choose the video again.");
+  if (!(section.length > 0)) throw new Error("Could not read the video's length. Choose the video again.");
+  const resolution = String(form.get("resolution"));
+  if (!WAN_RESOLUTIONS.includes(resolution as WanResolution)) throw new Error(`Choose ${WAN_RESOLUTIONS.join(" or ")} for Wan.`);
+  const longest = WAN_MAX_SECONDS[resolution as WanResolution];
+  if (section.length > longest + 0.05) throw new Error(`Wan takes up to ${longest} s at ${resolution}. Choose a shorter part to use.`);
+  const seed = Number(form.get("seed"));
+  if (!Number.isInteger(seed) || seed < 0 || seed > MAX_SEED) throw new Error(`Seed must be a whole number from 0 to ${MAX_SEED}.`);
+  const { margin, target } = parseMask(form);
+  const settings: WanSettings = { target, margin, resolution: resolution as WanResolution, relight: form.get("relight") !== "false", seed };
+  return { picture, settings, source };
+}
+
 function parseAdvanced(form: FormData) {
   const pictures = form.getAll("picture").map(parsePicture);
   if (pictures.length < 1 || pictures.length > MAX_CHARACTERS) throw new Error(`Add 1-${MAX_CHARACTERS} character photos.`);
@@ -271,6 +289,9 @@ async function submitForm(form: FormData) {
       const { picture, settings } = parseSimple(form);
       const model = parseModel(form, await listModels());
       submit = () => submitSimple(video, section, picture, settings, model, source);
+    } else if (mode === "wan") {
+      const { picture, settings, source: size } = parseWan(form, section, source);
+      submit = () => submitWan(video, section, picture, settings, size);
     } else if (mode === "advanced") {
       const { pictures, maxQuality, settings } = parseAdvanced(form);
       const model = parseModel(form, await listModels());

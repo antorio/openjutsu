@@ -17,11 +17,15 @@ import { FromPicture } from "./from-picture.tsx";
 import { CHUNK_SECONDS, FACE_STYLES, faceChunkCount, type FaceStyle } from "../lib/face.ts";
 import { DEFAULT_PRESET, DEFAULT_TONE, DETAIL, TONE_MODES, TONE_RANGES, toneFromPreset, type ToneSettings, type ToneValue } from "../lib/color.ts";
 import { appearances, renderLabels, type Appearance, type Kept, type Label, type People, type Review } from "../lib/montage.ts";
+import { WAN_FPS, WAN_MAX_SECONDS, WAN_PICTURE_SIDE, WAN_RESOLUTIONS, WAN_STAGES, wanCanvas, wanFrames, wanWindows, type WanResolution } from "../lib/wan.ts";
 
-type Character = { file: File; url: string; role: string };
+// size: the picture's own width and height, once the page has read them.
+type Character = { file: File; url: string; role: string; size?: Size };
 type Mode = "simple" | "advanced" | "object" | "post";
 type Post = "face" | "color";
-type Kind = "simple" | "mask" | "advanced" | "advanced_maxq" | "object" | "fit" | "face" | "color" | "people" | "montage";
+type Kind = "simple" | "mask" | "advanced" | "advanced_maxq" | "object" | "fit" | "face" | "color" | "people" | "montage" | "wan";
+// The model Simple motion transfer generates with.
+type Engine = "h3" | "wan";
 type TonePreset = { name: string; settings: Record<string, unknown> };
 // frames: the video, part and crop SAM saw; resumable: generating again continues after the clips this run saves
 type Run = { id: string; kind: Kind; margin: Margin; clips: number; clipSeconds: number; startedAt: number; frames: string; resumable?: boolean };
@@ -43,7 +47,7 @@ const POLL_LIVE_MS = 30_000;
 
 const KIND_LABELS: Record<Kind, string> = {
   simple: "Person swap", mask: "Mask check", advanced: "Advanced swap", advanced_maxq: "Advanced swap", object: "Object swap", fit: "Fit check",
-  face: "Fix faces", color: "Fix colours", people: "Find people", montage: "Montage",
+  face: "Fix faces", color: "Fix colours", people: "Find people", montage: "Montage", wan: "Person swap (Wan)",
 };
 const STATUS_LABELS: Record<string, string> = { succeeded: "Done", failed: "Failed", canceled: "Canceled", expired: "Expired" };
 
@@ -103,6 +107,7 @@ type Settings = {
   detailOn: boolean; detail: number; toneOn: boolean; tone: ToneSettings; tonePreset: string; faceStyle: FaceStyle;
   chunkSeconds: number; seed: number; clipSeconds: number; motion: MotionSize; steps: number; model: string; loras: Lora[];
   useLoras: boolean; describer: string; textEncoder: string; videoVae: string; audioVae: string; acceleration: Acceleration;
+  engine: Engine; wanResolution: WanResolution; relight: boolean;
 };
 
 const isBoolean = (value: unknown) => typeof value === "boolean";
@@ -125,6 +130,7 @@ const SETTING_CHECKS: Record<keyof Settings, (value: unknown) => boolean> = {
   motion: oneOf(MOTION_SIZES), steps: (value) => Number.isInteger(value) && inRange(STEPS)(value), model: isString,
   loras: (value) => Array.isArray(value) && value.length <= MAX_LORAS && value.every((l) => !!l && isString(l.name) && inRange(STRENGTH)(l.strength) && (l.speed === undefined || isBoolean(l.speed)) && (l.enabled === undefined || isBoolean(l.enabled))),
   useLoras: isBoolean, describer: isString, textEncoder: isString, videoVae: isString, audioVae: isString, acceleration: oneOf(ACCELERATIONS),
+  engine: oneOf(["h3", "wan"]), wanResolution: oneOf(WAN_RESOLUTIONS), relight: isBoolean,
 };
 
 function readSettings(defaults: Settings): Settings {
@@ -157,6 +163,12 @@ function clipShare(progress: Progress) {
   if (progress.classType === "SamplerCustomAdvanced") return 0.15 + 0.75 * steps;
   if (["VAEDecode", "VAEDecodeAudio", "MiniMaxH3LoopTrim", "MiniMaxH3ChainSegmentSave", "MiniMaxH3ChainReview"].includes(progress.classType)) return 0.95;
   return 0.05;
+}
+
+// How far a Wan window is: the sampler takes most of it.
+function wanShare(progress: Progress) {
+  if (progress.classType === "KSampler") return 0.1 + 0.8 * (progress.steps ? (progress.step ?? 0) / progress.steps : 0);
+  return progress.classType === "WanAnimateToVideo" ? 0.05 : 0.95;
 }
 
 // Rough share of a colour fix done when each node starts; the tone mapper runs on the CPU and takes longest.
@@ -282,6 +294,9 @@ export function Openjutsu() {
   const [videoVae, setVideoVae] = useState(DEFAULT_MODEL.videoVae);
   const [audioVae, setAudioVae] = useState(DEFAULT_MODEL.audioVae);
   const [acceleration, setAcceleration] = useState<Acceleration>(DEFAULT_MODEL.acceleration);
+  const [engine, setEngine] = useState<Engine>("h3");
+  const [wanResolution, setWanResolution] = useState<WanResolution>("480p");
+  const [relight, setRelight] = useState(true);
   const enabledLoras = useLoras ? loras.filter((lora) => lora.enabled !== false) : [];
   const speedLora = hasSpeedLora(enabledLoras);
   const selectedAcceleration = speedLora ? "none" : acceleration;
@@ -312,7 +327,7 @@ export function Openjutsu() {
   const settings: Settings = {
     mode, maxQuality, montage, resolution, customSize, hatFix, noLipSync, margin, target, editMode, editTarget, biggestOnly, keepOutline, post,
     detailOn, detail, toneOn, tone, tonePreset, faceStyle, chunkSeconds, seed, clipSeconds, motion, steps, model, loras,
-    useLoras, describer, textEncoder, videoVae, audioVae, acceleration,
+    useLoras, describer, textEncoder, videoVae, audioVae, acceleration, engine, wanResolution, relight,
   };
   const savedSettings = JSON.stringify(settings);
 
@@ -326,6 +341,7 @@ export function Openjutsu() {
     try { setWelcome(localStorage.getItem(WELCOME_KEY) !== "1"); } catch { setWelcome(true); }
     setDescriber(s.describer);
     setUseLoras(s.useLoras); setTextEncoder(s.textEncoder); setVideoVae(s.videoVae); setAudioVae(s.audioVae); setAcceleration(s.acceleration);
+    setEngine(s.engine); setWanResolution(s.wanResolution); setRelight(s.relight);
     setRestored(true);
   }, []);
 
@@ -349,7 +365,7 @@ export function Openjutsu() {
     setHistory((list) => list.map((p) => p.id !== job.id || (p.status && job.status === "expired") ? p : { ...p, status: job.status, result: job.video?.name }));
   }, [job?.id, job?.status]);
 
-  useEffect(() => setSetup(null), [mode, post, montage, maxQuality, resolution, motion, hatFix, noLipSync, model, loras, useLoras, describer, textEncoder, videoVae, audioVae, acceleration, detailOn, toneOn, faceStyle, editMode, characters.length, !!look]);
+  useEffect(() => setSetup(null), [mode, post, montage, maxQuality, resolution, motion, hatFix, noLipSync, model, loras, useLoras, describer, textEncoder, videoVae, audioVae, acceleration, detailOn, toneOn, faceStyle, editMode, characters.length, !!look, engine, relight]);
 
   async function refreshModels() {
     setModelsLoading(true);
@@ -519,15 +535,25 @@ export function Openjutsu() {
   const character = characters[0] ?? null;
   const onePassEach = mode === "advanced" && maxQuality && shown.length === 2;
 
+  // The picture's own size, for Wan's note on small pictures.
+  function measure(url: string) {
+    const image = new Image();
+    image.onload = () => setCharacters((list) => list.map((c) => (c.url === url ? { ...c, size: { width: image.naturalWidth, height: image.naturalHeight } } : c)));
+    image.src = url;
+  }
+
   function addCharacters(files: File[]) {
     if (!files.length) return;
     if (single && character) {
       URL.revokeObjectURL(character.url);
-      setCharacters([{ file: files[0], url: URL.createObjectURL(files[0]), role: character.role }, ...characters.slice(1)]);
+      const url = URL.createObjectURL(files[0]);
+      setCharacters([{ file: files[0], url, role: character.role }, ...characters.slice(1)]);
+      measure(url);
       return;
     }
     const added = files.slice(0, limit - characters.length).map((file) => ({ file, url: URL.createObjectURL(file), role: "" }));
     setCharacters([...characters, ...added]);
+    for (const c of added) measure(c.url);
   }
 
   function removeCharacter(index: number) {
@@ -557,12 +583,20 @@ export function Openjutsu() {
   }
 
   const edit = EDITS.find((e) => e.id === editMode)!;
-  const clips = !video?.duration ? 0 : faceFix ? faceChunkCount(part.length || video.duration, chunkSeconds) : clipCount(part.length || video.duration, clipSeconds);
+  // Simple motion transfer with Wan 2.2 Animate (lib/wan.ts): one job for the whole part, in windows of about 5 s.
+  const wan = mode === "simple" && engine === "wan";
+  const simpleKind: Kind = engine === "wan" ? "wan" : "simple";
+  const seconds = video ? part.length || video.duration : 0;
+  const wanSize = video?.width ? wanCanvas(video.width, video.height, wanResolution) : null;
+  const wanLongest = WAN_MAX_SECONDS[wanResolution];
+  const wanTooLong = wan && seconds > wanLongest + 0.05;
+  const smallPicture = wan && character?.size && Math.max(character.size.width, character.size.height) < WAN_PICTURE_SIDE ? character.size : null;
+  const clips = !video?.duration ? 0 : wan ? wanWindows(wanFrames(seconds)).length : faceFix ? faceChunkCount(seconds, chunkSeconds) : clipCount(seconds, clipSeconds);
   const ready = colorFix ? detailOn || toneOn : mode === "object"
     ? editMode === "remove" || (editMode !== "add" || placement.length > 0) && (!!changeTo.trim() || !!look)
-    : !!character;
+    : !!character && !wanTooLong && (!wan || !!wanSize);
   const generateKind: Kind = mode === "object" ? "object"
-    : mode === "post" ? post : mode === "simple" ? "simple" : montage ? "montage" : onePassEach ? "advanced_maxq" : "advanced";
+    : mode === "post" ? post : mode === "simple" ? simpleKind : montage ? "montage" : onePassEach ? "advanced_maxq" : "advanced";
   const tab = `Tab: ${mode === "post" ? `post/${post}` : mode === "object" ? `object/${editMode}` : mode === "advanced" && montage ? "advanced/montage" : mode}`;
 
   function chooseLook(files: File[]) {
@@ -585,9 +619,10 @@ export function Openjutsu() {
       form.set("source_width", String(video.width));
       form.set("source_height", String(video.height));
     }
-    if (!whole) {
+    // Wan needs the length of the part even when it is the whole video.
+    if (!whole || kind === "wan") {
       form.set("start", part.start.toFixed(2));
-      form.set("length", part.length.toFixed(2));
+      form.set("length", (part.length || video.duration).toFixed(2));
     }
     form.set("hat_fix", String(hatFix));
     form.set("no_lip_sync", String(noLipSync));
@@ -596,6 +631,12 @@ export function Openjutsu() {
     if (kind === "simple" && character) {
       form.set("picture", character.file);
       form.set("role", character.role);
+    }
+    if (kind === "wan" && character) {
+      form.set("picture", character.file);
+      form.set("resolution", wanResolution);
+      form.set("seed", String(seed));
+      form.set("relight", String(relight));
     }
     if (kind === "simple") {
       form.set("resolution", resolutionField);
@@ -664,7 +705,7 @@ export function Openjutsu() {
       form.set("seed", String(seed));
       form.set("clip_seconds", String(clipSeconds));
     }
-    if (kind !== "mask" && kind !== "color" && kind !== "people" && kind !== "fit") {
+    if (kind !== "mask" && kind !== "color" && kind !== "people" && kind !== "fit" && kind !== "wan") {
       form.set("motion", String(motion));
       form.set("steps", String(steps));
       form.set("model", model);
@@ -678,7 +719,7 @@ export function Openjutsu() {
         form.append("lora_speed", String(isSpeedLora(l)));
       }
     }
-    if (kind !== "mask" && kind !== "color" && kind !== "fit") form.set("describer", describer);
+    if (kind !== "mask" && kind !== "color" && kind !== "fit" && kind !== "wan") form.set("describer", describer);
     const shared = { resolution, motion, hatFix, noLipSync, margin, seed, clipSeconds };
     const selectedModel = { model, loras: enabledLoras, steps, describer, textEncoder, videoVae, audioVae, acceleration: selectedAcceleration };
     let selection: SetupRequest;
@@ -691,6 +732,7 @@ export function Openjutsu() {
     else if (kind === "face") selection = { kind, settings: { style: faceStyle, seed, chunkSeconds }, model: selectedModel };
     else if (kind === "color") selection = { kind, settings: { detail: detailOn ? detail : null, tone: toneOn ? tone : null } };
     else if (kind === "mask") selection = { kind, hatFix, margin, target: String(form.get("target")) };
+    else if (kind === "wan") selection = { kind, settings: { target: String(form.get("target")), margin, resolution: wanResolution, relight, seed } };
     else selection = kind === "people" ? { kind, resolution, describer } : { kind, resolution };
 
     try {
@@ -867,7 +909,7 @@ export function Openjutsu() {
         <RunView
           run={run} job={job} progress={progress} preview={preview} resume={resume} streamError={streamError} now={now}
           before={video && same ? { url: video.url, start: whole ? 0 : part.start } : null}
-          onCancel={cancel} onReset={reset} onFix={fixResult} fixing={fixing} fixError={fixError} onGenerate={!video || !same || submitting ? null : mode === "simple" && character ? () => submit("simple") : run.kind === "fit" && ready ? () => submit("object") : null}
+          onCancel={cancel} onReset={reset} onFix={fixResult} fixing={fixing} fixError={fixError} onGenerate={!video || !same || submitting ? null : mode === "simple" && character && !wanTooLong ? () => submit(simpleKind) : run.kind === "fit" && ready ? () => submit("object") : null}
           onUseBox={video && same ? (box) => { setPlacement([{ frame: Math.round((whole ? 0 : part.start) * 24), ...box }]); reset(); } : null}
           margin={margin} onMargin={setMargin} onRecheck={video && !submitting ? () => submit("mask") : null}
           photos={shown.map((c) => c.url)}
@@ -1010,7 +1052,7 @@ export function Openjutsu() {
                   <div className="character" key={c.url}>
                     <img src={c.url} alt={`Character ${i + 1}`} />
                     <button className="remove" onClick={() => removeCharacter(i)} aria-label={`Remove character ${i + 1}`}>×</button>
-                    {mode !== "post" && <label>
+                    {mode !== "post" && !wan && <label>
                       <span>Who do they replace? (optional)</span>
                       <input
                         value={c.role}
@@ -1038,6 +1080,15 @@ export function Openjutsu() {
                   {FACE_STYLE_TEXT[faceStyle].hint} Use the photo the video was made with. Only that person&apos;s face changes; faces
                   taller than a fifth of the frame are already sharp and are left alone.
                 </p>
+              </>) : wan ? (<>
+                <p className="hint">
+                  The character replaces the main person in the video, the one who fills the most of the frame. Everyone else stays.
+                  Wan copies the look from the photo itself: use a large photo that shows the whole character, face and outfit, on a plain background.
+                  Mirrors and reflections do not work yet.
+                </p>
+                {smallPicture && <p className="hint warn" role="status">
+                  This photo is {smallPicture.width} × {smallPicture.height} px. Wan copies much more of the character from a photo of {WAN_PICTURE_SIDE} px or more on its long side.
+                </p>}
               </>) : mode === "simple" ? (
                 <p className="hint">
                   The character replaces the main person in the video, the one who fills the most of the frame. Everyone else stays.
@@ -1081,7 +1132,23 @@ export function Openjutsu() {
           ) : (
           <section className="panel settings">
             <h2><span>3</span> Settings</h2>
-            {mode !== "post" && <div className="setting">
+            {mode === "simple" && <div className="setting">
+              <span>Model <small>{wan
+                ? `Wan 2.2 Animate: the mouth and expressions follow the person in the video, and everything outside the mask stays. ${WAN_FPS} fps, up to ${WAN_MAX_SECONDS["480p"]} s (${WAN_MAX_SECONDS["720p"]} s at 720p), made in one go, so a stopped run starts over.`
+                : "MiniMax H3: hears the soundtrack, so the character lip-syncs it. Clips are saved as they finish, so a stopped run continues."}</small></span>
+              <div className="segmented">
+                <button className={engine === "h3" ? "on" : ""} aria-pressed={engine === "h3"} onClick={() => setEngine("h3")}>MiniMax H3</button>
+                <button className={engine === "wan" ? "on" : ""} aria-pressed={engine === "wan"} onClick={() => setEngine("wan")}>Wan 2.2 Animate</button>
+              </div>
+            </div>}
+            {wan ? <div className="setting">
+              <span>Resolution <small>{wanSize ? `${wanSize.width} × ${wanSize.height} for this video` : "Short edge of the video"}. 720p has about 2.3 times the pixels of 480p, so it is slower, needs more memory and takes up to {WAN_MAX_SECONDS["720p"]} s.</small></span>
+              <div className="segmented">
+                {WAN_RESOLUTIONS.map((r) => (
+                  <button key={r} className={r === wanResolution ? "on" : ""} onClick={() => setWanResolution(r)}>{r}</button>
+                ))}
+              </div>
+            </div> : mode !== "post" && <div className="setting">
               <span>Resolution <small>{typeof resolution === "object" ? "Width × height. The video is scaled and centre-cropped to this shape." : `${canvas ? `${canvas[0]} × ${canvas[1]} for this video` : "Short edge of the video"}. The shape follows the source.`}</small></span>
               <div className="segmented">
                 {RESOLUTIONS.map((r) => (
@@ -1124,12 +1191,17 @@ export function Openjutsu() {
                 <input className="target-input" aria-label="What to replace" placeholder={DEFAULT_TARGET} value={target} onChange={(event) => setTarget(event.target.value)} />
               </div>
             )}
-            {(mode === "simple" || mode === "advanced") && <label className="setting toggle">
+            {wan && <label className="setting toggle">
+              <span>Relight <small>Wan&apos;s relight LoRA matches the character&apos;s light and colour to the scene. Turn off to keep the photo&apos;s own.</small></span>
+              <input type="checkbox" checked={relight} onChange={(event) => setRelight(event.target.checked)} />
+              <i aria-hidden />
+            </label>}
+            {(mode === "simple" && !wan || mode === "advanced") && <label className="setting toggle">
               <span>Hat fix <small>Also replaces hats{mode === "advanced" ? " worn by the people being replaced" : ""} (about 45 s more per clip).</small></span>
               <input type="checkbox" checked={hatFix} onChange={(event) => setHatFix(event.target.checked)} />
               <i aria-hidden />
             </label>}
-            {(mode === "simple" || mode === "advanced") && <label className="setting toggle">
+            {(mode === "simple" && !wan || mode === "advanced") && <label className="setting toggle">
               <span>No lip-sync <small>For songs the people in the video do not sing or talk along to, so the new {mode === "advanced" ? "people" : "person"} do{mode === "advanced" ? "" : "es"} not lip-sync them (about 30 s more per clip).</small></span>
               <input type="checkbox" checked={noLipSync} onChange={(event) => setNoLipSync(event.target.checked)} />
               <i aria-hidden />
@@ -1144,7 +1216,7 @@ export function Openjutsu() {
             {mode !== "post" && <div className="setting">
               <span>Mask margin <small>{mode === "object"
                 ? editMode === "background" ? "How far the new place reaches into the edge of what stays." : "Room around it for a bigger new shape and its shadow."
-                : <>Room around the person for a differently built character.{mode === "simple" ? " Check mask shows it." : ""}</>}</small></span>
+                : <>Room around the person for a differently built character.{mode === "simple" ? " Check mask shows it." : ""}{wan ? " Wan then rounds the area up to 32 px blocks." : ""}</>}</small></span>
               <MarginPicker value={margin} onChange={setMargin} />
             </div>}
             <details>
@@ -1156,6 +1228,9 @@ export function Openjutsu() {
                   <button onClick={() => setSeed(Math.floor(Math.random() * MAX_SEED))} aria-label="Random seed">🎲</button>
                 </div>
               </div>
+              {wan ? (
+                <p className="hint">Wan uses its own models: Wan 2.2 Animate with the LightX2V speed LoRA at 6 steps, the umT5 text encoder and CLIP vision H.</p>
+              ) : <>
               {faceFix ? (
                 <div className="setting">
                   <span>Chunk length <small>{chunkSeconds.toFixed(1)} s of face per H3 generation; chunks overlap by 1 s and are crossfaded.</small></span>
@@ -1246,6 +1321,7 @@ export function Openjutsu() {
                   <option value="spectrum">Spectrum</option>
                 </select>
               </div>
+              </>}
             </details>
           </section>
           )}
@@ -1265,6 +1341,8 @@ export function Openjutsu() {
             </div>
             <small>{colorFix
               ? !video ? "Add a video." : ready ? `${(part.length || video.duration).toFixed(1)} s of video` : "Turn on detail contrast, the tone mapper or both."
+              : wanTooLong ? `Wan takes up to ${wanLongest} s at ${wanResolution}: choose a part of ${wanLongest} s or less (now ${seconds.toFixed(1)} s).`
+              : wan && clips && ready ? `${clips} window${clips > 1 ? "s" : ""} of about 5 s at ${wanSize!.width}×${wanSize!.height}, ${WAN_FPS} fps`
               : clips && ready
               ? mode === "advanced" && montage ? `${clips > 1 ? "About " : ""}${clips} clip${clips > 1 ? "s" : ""} or more at ${canvas ? `${canvas[0]}×${canvas[1]}` : resolution}; Find people (about 3 minutes per 18 s) lets you check the picks first.`
               : faceFix ? `Up to ${clips} chunk${clips > 1 ? "s" : ""} of face`
@@ -1312,6 +1390,7 @@ function RunView({ run, job, progress, preview, resume, streamError, now, before
   // shows no clip number until the resume node has said where it started.
   const clip = progress?.clip && (resume || !run.resumable) ? progress.clip + (resume?.startClip ?? 1) - 1 : null;
   const clips = resume?.clips ?? Math.max(run.clips, clip ?? 1);
+  const furthest = useRef({ id: "", fraction: 0 });
   const people = run.kind === "people";
   const mask = run.kind === "mask" || run.kind === "fit" || people;
 
@@ -1363,7 +1442,7 @@ function RunView({ run, job, progress, preview, resume, streamError, now, before
       <section className="panel">
         <h2>{status === "canceled" ? "Canceled" : status === "succeeded" ? "Finished without a video" : status === "expired" ? "Job no longer available" : "Something went wrong"}</h2>
         {job?.error && <p className="error">{job.error}</p>}
-        {status === "expired" && <p className="hint">ComfyUI no longer knows this job, for example after a restart. Finished videos are in ComfyUI&apos;s output/{run.kind === "object" ? "h3_oneclick_edit" : run.kind === "face" ? "openjutsu_face" : run.kind === "color" ? "openjutsu_color" : "h3_oneclick_swap"} folder.</p>}
+        {status === "expired" && <p className="hint">ComfyUI no longer knows this job, for example after a restart. Finished videos are in ComfyUI&apos;s output/{run.kind === "object" ? "h3_oneclick_edit" : run.kind === "face" ? "openjutsu_face" : run.kind === "color" ? "openjutsu_color" : run.kind === "wan" ? "openjutsu_wan" : "h3_oneclick_swap"} folder.</p>}
         <div className="row">
           {status !== "succeeded" && onRetry && <button className="primary" onClick={onRetry}>Retry</button>}
           {(status === "failed" || status === "expired") && <CopyDetails lines={[jobLine(run, job), job?.error ? `Error: ${job.error}` : "", streamError && `Stream error: ${streamError}`]} />}
@@ -1375,12 +1454,20 @@ function RunView({ run, job, progress, preview, resume, streamError, now, before
 
   const face = run.kind === "face";
   const color = run.kind === "color";
+  const wan = run.kind === "wan";
+  const stage = wan && !clip && progress ? WAN_STAGES[progress.title] : undefined;
   const sampling = progress?.classType === "SamplerCustomAdvanced";
   const chunk = Math.min(progress?.pass ?? 0, run.clips);
   let fraction = 0;
   if (color) fraction = COLOR_SHARE[progress?.classType ?? ""] ?? 0.05;
   else if (face) fraction = sampling ? 0.1 + 0.85 * (chunk - 1 + (progress!.steps ? (progress!.step ?? 0) / progress!.steps : 0)) / run.clips : chunk ? 0.97 : 0.05;
   else if (mask) fraction = progress?.classType === "SAM3_VideoTrack" && progress.steps ? (progress.step ?? 0) / progress.steps : 0;
+  else if (wan) fraction = clip ? 0.1 + (0.88 * (clip - 1 + wanShare(progress!))) / clips : stage?.share ?? 0.01;
+  // ComfyUI runs some of a Wan job's nodes only when the windows need them (the loaders), so keep the bar from going back.
+  if (wan) {
+    if (furthest.current.id !== run.id) furthest.current = { id: run.id, fraction: 0 };
+    fraction = furthest.current.fraction = Math.max(furthest.current.fraction, fraction);
+  }
   else if (progress?.classType === "MiniMaxH3ChainAssemble") fraction = 0.99;
   else if (clip) fraction = (clip - 1 + clipShare(progress!)) / clips;
 
@@ -1389,6 +1476,7 @@ function RunView({ run, job, progress, preview, resume, streamError, now, before
       <div className="row">
         <h2>{status === "queued" ? `Queued${job?.queuePosition ? ` (#${job.queuePosition})` : ""}` : people ? "Finding people" : run.kind === "fit" ? "Checking the fit" : mask ? "Checking the mask" : color ? "Fixing the colours"
           : face ? (sampling ? `Chunk ${chunk} of up to ${run.clips}` : chunk ? "Pasting the face back" : "Tracking the face")
+          : clip && wan ? `Window ${clip} of ${clips}` : stage ? stage.label
           : clip ? `Clip ${clip} of ${!resume && (clips > 1 || run.kind === "montage") ? "about " : ""}${clips}` : progress?.clip || (status === "running" && !progress) ? "Running" : "Preparing"}</h2>
         <span className="time">{elapsed(now - run.startedAt)}</span>
       </div>
@@ -1397,12 +1485,13 @@ function RunView({ run, job, progress, preview, resume, streamError, now, before
         {progress ? progress.title : status === "queued" ? "Waiting for ComfyUI…" : "Working…"}
         {progress?.steps ? ` · step ${progress.step ?? 0}/${progress.steps}` : ""}
       </p>
-      {preview && <img className="preview" src={preview} alt="Mask preview: white areas are regenerated" />}
+      {preview && <img className="preview" src={preview} alt={wan ? "The middle frame of the part: the black blocks are regenerated" : "Mask preview: white areas are regenerated"} />}
       {streamError && <div className="row">
         <p className="error">{streamError}</p>
         <CopyDetails lines={[jobLine(run, job), `Stream error: ${streamError}`]} />
       </div>}
-      <p className="hint">{people ? "SAM tracks everyone over the whole video, then Qwen matches each person to a role." : mask ? "SAM tracks the whole video once, about a minute per 3 s of video." : color ? "Every frame goes through the filters, then the video is saved with its soundtrack." : face ? "The face is tracked over the whole video, then each chunk is regenerated; nothing is saved until the end." : resume && resume.startClip > 1 ? `Clips 1–${resume.startClip - 1} were saved by an earlier run with these inputs, so this one starts at clip ${resume.startClip}.`
+      <p className="hint">{people ? "SAM tracks everyone over the whole video, then Qwen matches each person to a role." : mask ? "SAM tracks the whole video once, about a minute per 3 s of video." : color ? "Every frame goes through the filters, then the video is saved with its soundtrack." : face ? "The face is tracked over the whole video, then each chunk is regenerated; nothing is saved until the end."
+        : wan ? "SAM tracks the person and DWPose reads the poses over the whole part, then Wan makes it in windows of about 5 s. Nothing is saved until the end, so generating again starts over." : resume && resume.startClip > 1 ? `Clips 1–${resume.startClip - 1} were saved by an earlier run with these inputs, so this one starts at clip ${resume.startClip}.`
         : run.resumable ? "Each clip is saved as it finishes, so generating again with the same inputs continues after the saved clips."
         : "Each clip is saved as it finishes. Generating again starts over from the first clip."} You can close this page and come back.</p>
       <div className="row">

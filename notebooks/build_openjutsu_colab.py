@@ -37,10 +37,11 @@ SETTINGS = r'''
 #@title Settings
 REPO = "https://github.com/antorio/openjutsu"  #@param {type:"string"}
 BRANCH = "linux-gpu"  #@param {type:"string"}
-#@markdown Fix faces adds about 0.5 GB of downloads. From picture adds about 30 GB (23 GB with rank 64) and needs the `HF_TOKEN` secret.
+#@markdown Fix faces adds about 0.5 GB of downloads. From picture adds about 30 GB (23 GB with rank 64) and needs the `HF_TOKEN` secret. Wan 2.2 Animate, a second model for Simple motion transfer, adds about 29 GB.
 WITH_FACE = True  #@param {type:"boolean"}
 WITH_PICTURE = False  #@param {type:"boolean"}
 SOLAR_RANK = "384"  #@param ["384", "64"]
+WITH_WAN = False  #@param {type:"boolean"}
 
 # Shared by the cells below.
 import codecs, os, subprocess, sys
@@ -106,14 +107,14 @@ if gpu.returncode:
     raise Stop("No GPU on this runtime. Choose Runtime > Change runtime type > L4 or A100, then run all again.")
 ram = os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES") / 2**30
 disk = shutil.disk_usage(HOME).free / 2**30
-need = 51 + (0.5 if WITH_FACE else 0) + ((23 if SOLAR_RANK == "64" else 30) if WITH_PICTURE else 0) + 15
+need = 51 + (0.5 if WITH_FACE else 0) + ((23 if SOLAR_RANK == "64" else 30) if WITH_PICTURE else 0) + (29 if WITH_WAN else 0) + 15
 print(f"GPU:       {gpu.stdout.strip()}")
 print(f"RAM:       {ram:.0f} GB")
 print(f"Free disk: {disk:.0f} GB (these settings need about {need:.0f} GB)")
 if ram < 48:
     print("Warning: less than 48 GB of RAM. H3 was tested with 64 GB, so long or high-resolution jobs may run out of memory.")
 if disk < need:
-    raise Stop("Not enough disk for these settings. Turn off From picture, or choose rank 64.")
+    raise Stop("Not enough disk for these settings. Turn off From picture or Wan, or choose rank 64.")
 '''
 
 INSTALL = r'''
@@ -134,7 +135,7 @@ sh("git", "-C", REPO_DIR, "log", "-1", "--format=Openjutsu %h (%cs) %s")
 if not os.path.isfile(f"{REPO_DIR}/scripts/linux/setup.sh"):
     raise Stop(f"The {BRANCH} branch has no scripts/linux/setup.sh. Set BRANCH in Settings to a branch that has it, such as linux-gpu.")
 
-os.environ.update(OPENJUTSU_HOME=HOME, WITH_FACE=str(int(WITH_FACE)), WITH_PICTURE=str(int(WITH_PICTURE)), SOLAR_RANK=SOLAR_RANK)
+os.environ.update(OPENJUTSU_HOME=HOME, WITH_FACE=str(int(WITH_FACE)), WITH_PICTURE=str(int(WITH_PICTURE)), SOLAR_RANK=SOLAR_RANK, WITH_WAN=str(int(WITH_WAN)))
 token = secret("HF_TOKEN")
 if token:
     os.environ["HF_TOKEN"] = token

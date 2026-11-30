@@ -12,7 +12,7 @@ Everything listens on loopback only. You reach the app through an SSH tunnel, or
 ## What the machine needs
 
 - An NVIDIA GPU with 16 GB or more (24 GB gives headroom), and 48–64 GB of system RAM. H3 was tested on 16 GB with 64 GB of RAM.
-- Disk: about 70 GB for the swaps and Fix faces, about 100 GB with From picture. Python packages need some of that too.
+- Disk: about 70 GB for the swaps and Fix faces, about 100 GB with From picture, and about 29 GB more with Wan 2.2 Animate. Python packages need some of that too.
 - Python 3.10+ with pip, git and curl. A preinstalled CUDA build of PyTorch, as on Colab and RunPod's PyTorch images, is kept: custom-node requirements are installed with it pinned.
 
 ## Settings
@@ -26,6 +26,7 @@ Everything listens on loopback only. You reach the app through an SSH tunnel, or
 | `WITH_FACE` | `1` | Fix faces packs and detectors (about 0.5 GB) |
 | `WITH_PICTURE` | `0` | From picture: FLUX 3 Klein, SolarRenderer, Metric3D (about 30 GB). Needs `HF_TOKEN` |
 | `SOLAR_RANK` | `384` | `64` downloads the smaller SolarRenderer pair; select it under From picture |
+| `WITH_WAN` | `0` | Wan 2.2 Animate for Simple motion transfer: comfyui_controlnet_aux (DWPose) and the Wan models (about 29 GB) |
 | `MAX_MODEL_MB` | `0` | skip model files bigger than this many MB; `0` downloads all. For testing the install |
 | `HF_TOKEN` | | a Hugging Face read token. black-forest-labs gates FLUX 3 Klein: accept its licence first |
 | `PYTHON` | `python3` | the Python that runs ComfyUI. Where the system Python refuses pip, use a venv's |
@@ -52,6 +53,9 @@ The models come from these Hugging Face repositories:
 | SolarRenderer LoRAs | `Enderfga/SolarRenderer` or `mdevoz/SolarRendererRank64` |
 | `face_yolov8m.pt`, `person_yolov8m-seg.pt` | `Bingsu/adetailer` |
 | `sam_vit_b_01ec64.pth` | Meta's `dl.fbaipublicfiles.com` |
+| Wan 2.2 Animate int8, its relight LoRA | `Comfy-Org/Wan-2.2` (formerly `Wan_2.2_ComfyUI_Repackaged`) |
+| `umt5_xxl_fp8_e4m3fn_scaled`, `clip_vision_h`, `wan_2.1_vae` | `Comfy-Org/Wan-2.1` (formerly `Wan_2.1_ComfyUI_repackaged`) |
+| `lightx2v_I2V_14B_480p_cfg_step_distill_rank64_bf16` | `Kijai/WanVideo_comfy` (`Lightx2v/`), the file Comfy's Wan 2.2 Animate template links |
 
 The workflows name FLUX 3 Klein `flux3_image_klein_sd_int8_convrot.safetensors`, but black-forest-labs' repository now has `flux3-image-klein-int8-convrot.safetensors` and no file of the old name. The evidence that they are one file:
 
@@ -73,6 +77,7 @@ Open `notebooks/openjutsu_colab.ipynb` in Colab: upload the file (*File → Uplo
   - `logs/memory.log` records available RAM, process memory, page cache and pinned memory every 10 s (`scripts/linux/memory.sh`); cell 4 shows the latest line, and the last two minutes when a service stops.
   - `start.sh` writes how each service ended at the end of its log (`[start.sh] comfyui was ended by signal SIGKILL …`), and cell 4 says when the kernel's out-of-memory killer ended a process.
   - When a long part still ends ComfyUI (the page then reports that it cannot reach ComfyUI), run cell 3 to start ComfyUI again and generate with the same files and settings: the run continues after the clips it saved. Or use a shorter **Part to use**.
+  - Wan 2.2 Animate makes the whole part in one job, so it keeps every frame of the part in RAM about eight times over: by estimate about 19 GB for 30 s at 480p and 2.25 times that at 720p. The app therefore takes up to 30 s at 480p and 15 s at 720p. A stopped Wan run starts over. Not measured on Colab yet.
 - **Progress through the tunnel comes every 3 s.** Cloudflare's [quick-tunnel limitations](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/do-more-with-tunnels/trycloudflare/) say quick tunnels do not support Server-Sent Events. Measured with cloudflared 2026.11.2: an event every 2 s for 20 s arrived all at once when the stream ended, and a stream silent for 2 minutes was cut with nothing delivered. So the page also polls `GET /api/jobs/<id>`, and the app, which reads the proxy's event stream on this side of the tunnel, returns the latest node, step and mask preview with it (`lib/live.ts`).
 - Choose an L4 or A100 runtime on a paid plan. Google publishes no RAM figures for Colab runtimes, only "standard" (free) and "high memory" (paid) profiles; H3 was tested with 64 GB, and the notebook's first cell shows what the runtime has.
 - Colab's [FAQ](https://research.google.com/colaboratory/faq.html) lists *creating deepfakes* and "web service offerings not related to interactive compute" among the activities disallowed on all managed Colab runtimes, paid ones included. Swapping a person in a video can count as the first. The FAQ does not say what happens on a paid runtime; on free ones, disallowed use "may be terminated at any time without warning".

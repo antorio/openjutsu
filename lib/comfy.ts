@@ -12,6 +12,7 @@ import { FACE_PICTURE, FACE_VIDEO, pruneFace, useInstalledDetectors, type FaceSe
 import { COLOR_VIDEO, pruneColor, type ColorSettings } from "./color.ts";
 import { PEOPLE_NODES, peopleRoles, pruneMontage, type Review } from "./montage.ts";
 import { nameRunByInputs, parseResume, RESUME_FILE, RESUME_NODE, resumeAfterSavedClips, type Resume } from "./resume.ts";
+import { buildWan, WAN_NODES, type WanSettings } from "./wan.ts";
 
 export type PublicJob = {
   id: string;
@@ -45,7 +46,7 @@ export function rawJobEvents(job: Job, signal: AbortSignal) {
   return low().getJobEvents(job.urls.events || job.id, { signal });
 }
 
-export const JOB_KINDS = ["simple", "mask", "advanced", "advanced_maxq", "object", "fit", "face", "color", "people", "montage"] as const;
+export const JOB_KINDS = ["simple", "mask", "advanced", "advanced_maxq", "object", "fit", "face", "color", "people", "montage", "wan"] as const;
 export type JobKind = (typeof JOB_KINDS)[number];
 
 export async function loadGraph(kind: JobKind): Promise<ApiGraph> {
@@ -173,6 +174,17 @@ export async function submitSimple(video: StoredFile, section: Section, picture:
   workflow.setInput(NODES.video, "video", upload(comfy, video));
   workflow.setInput(NODES.picture, "image", upload(comfy, picture));
   return submit(comfy, workflow, resumable);
+}
+
+// Simple motion transfer with Wan 2.2 Animate (lib/wan.ts): one job for the whole part, which needs its length and the
+// video's size.
+export async function submitWan(video: StoredFile, section: Section, picture: StoredFile, settings: WanSettings, source: Size) {
+  const comfy = client();
+  const graph = buildWan(await loadGraph("wan"), settings, source, section);
+  const workflow = comfy.workflows.fromJson(graph);
+  workflow.setInput(WAN_NODES.video, "video", upload(comfy, video));
+  workflow.setInput(WAN_NODES.picture, "image", upload(comfy, picture));
+  return submit(comfy, workflow);
 }
 
 export async function submitAdvanced(video: StoredFile, section: Section, pictures: StoredFile[], settings: AdvancedSettings, maxQuality: boolean, model: ModelSettings, source: Size | null = null) {

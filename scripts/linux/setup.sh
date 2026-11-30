@@ -16,6 +16,7 @@
 #                   FLUX is gated: accept its licence at huggingface.co/black-forest-labs/flux-3-image-klein-comfy,
 #                   then set HF_TOKEN to a read token of that account.
 #   SOLAR_RANK=384  SolarRenderer LoRA pair: 384, or 64 for the smaller pair (select it under From picture)
+#   WITH_WAN=0      Wan 2.2 Animate for Simple motion transfer: comfyui_controlnet_aux (DWPose) and the Wan models (about 29 GB)
 #   MAX_MODEL_MB=0  skip model files bigger than this many MB (0: download all); for testing the install without them
 #   PYTHON=python3  Python that runs ComfyUI. Where the system Python refuses pip installs, point it at a venv.
 set -euo pipefail
@@ -27,6 +28,7 @@ COMFYUI_REF="${COMFYUI_REF:-v0.43.2}"
 MODELS_DIR="${MODELS_DIR:-$COMFYUI_DIR/models}"
 WITH_FACE="${WITH_FACE:-1}"
 WITH_PICTURE="${WITH_PICTURE:-0}"
+WITH_WAN="${WITH_WAN:-0}"
 SOLAR_RANK="${SOLAR_RANK:-384}"
 MAX_MODEL_MB="${MAX_MODEL_MB:-0}"
 PYTHON="${PYTHON:-python3}"
@@ -104,6 +106,22 @@ if [[ $WITH_PICTURE == 1 ]]; then
   fi
 fi
 
+if [[ $WITH_WAN == 1 ]]; then
+  # From picture installs controlnet_aux too.
+  [[ $WITH_PICTURE == 1 ]] || PACKS+=("comfyui_controlnet_aux|https://github.com/Fannovel16/comfyui_controlnet_aux|")
+  # Comfy's own files where it has them (the int8 model, as for H3, and the relight LoRA); the LightX2V LoRA is Kijai's,
+  # the one Comfy's Wan 2.2 Animate template links. Comfy-Org/Wan-2.1 and Wan-2.2 were Wan_2.1_ComfyUI_repackaged and
+  # Wan_2.2_ComfyUI_Repackaged.
+  MODELS+=(
+    "diffusion_models|wan2.2_animate_14B_int8_convrot.safetensors|Comfy-Org/Wan-2.2|split_files/diffusion_models/wan2.2_animate_14B_int8_convrot.safetensors|18413|"
+    "loras|wan2.2_animate_14B_relight_lora_bf16.safetensors|Comfy-Org/Wan-2.2|split_files/loras/wan2.2_animate_14B_relight_lora_bf16.safetensors|1437|"
+    "loras|lightx2v_I2V_14B_480p_cfg_step_distill_rank64_bf16.safetensors|Kijai/WanVideo_comfy|Lightx2v/lightx2v_I2V_14B_480p_cfg_step_distill_rank64_bf16.safetensors|738|"
+    "text_encoders|umt5_xxl_fp8_e4m3fn_scaled.safetensors|Comfy-Org/Wan-2.1|split_files/text_encoders/umt5_xxl_fp8_e4m3fn_scaled.safetensors|6736|"
+    "clip_vision|clip_vision_h.safetensors|Comfy-Org/Wan-2.1|split_files/clip_vision/clip_vision_h.safetensors|1264|"
+    "vae|wan_2.1_vae.safetensors|Comfy-Org/Wan-2.1|split_files/vae/wan_2.1_vae.safetensors|254|"
+  )
+fi
+
 log "Checking this machine"
 command -v nvidia-smi >/dev/null || die "No NVIDIA GPU found (nvidia-smi is missing). On Colab, choose Runtime > Change runtime type > L4 or A100."
 nvidia-smi --query-gpu=name,memory.total,driver_version --format=csv,noheader
@@ -128,7 +146,7 @@ free_mb=$(df -Pm "$existing" | awk 'NR == 2 {print $4}')
 [[ -d "$COMFYUI_DIR/.git" ]] && extra_mb=3000 || extra_mb=15000
 echo "Models to download: $((missing_mb / 1000)) GB; free disk at $existing: $((free_mb / 1000)) GB"
 if ((free_mb < missing_mb + extra_mb)); then
-  die "Not enough disk space: need about $(((missing_mb + extra_mb) / 1000)) GB, have $((free_mb / 1000)) GB. Turn off WITH_PICTURE, use SOLAR_RANK=64, or use a bigger disk."
+  die "Not enough disk space: need about $(((missing_mb + extra_mb) / 1000)) GB, have $((free_mb / 1000)) GB. Turn off WITH_PICTURE or WITH_WAN, use SOLAR_RANK=64, or use a bigger disk."
 fi
 if [[ $WITH_PICTURE == 1 && -z ${HF_TOKEN:-} ]]; then
   die "From picture needs HF_TOKEN: black-forest-labs gates FLUX 3 Klein. Accept its licence on Hugging Face, then set HF_TOKEN."
