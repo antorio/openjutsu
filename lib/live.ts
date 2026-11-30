@@ -4,10 +4,12 @@
 // tunnel still reads the proxy's event stream as it comes, keeps each polled job's latest progress and mask preview, and
 // that request returns them.
 import type { Job } from "@comfyorg/sdk";
-import { loadGraph, rawJobEvents, TERMINAL, type JobKind } from "./comfy.ts";
+import { loadGraph, rawJobEvents, readResume, TERMINAL, type JobKind } from "./comfy.ts";
 import { nextProgress, nodeDescriber, type LiveProgress } from "./progress.ts";
+import { isResumeOutput, type Resume } from "./resume.ts";
 
-export type LiveState = { progress: LiveProgress | null; preview: string | null };
+// resume: the clip the run started at, when the resume node said (lib/resume.ts).
+export type LiveState = { progress: LiveProgress | null; preview: string | null; resume: Resume | null };
 type Watch = { state: LiveState; asked: number; controller: AbortController };
 
 // A watch ends with its job, or once no page has asked for it for a while.
@@ -22,7 +24,7 @@ export function liveState(job: Job, kind: JobKind): LiveState | null {
     return watch.state;
   }
   if (TERMINAL.has(job.status) || watches.size >= MAX_WATCHES) return null;
-  const started: Watch = { state: { progress: null, preview: null }, asked: Date.now(), controller: new AbortController() };
+  const started: Watch = { state: { progress: null, preview: null, resume: null }, asked: Date.now(), controller: new AbortController() };
   watches.set(job.id, started);
   void follow(job, kind, started);
   return started.state;
@@ -40,6 +42,8 @@ async function follow(job: Job, kind: JobKind, watch: Watch) {
         if (node) watch.state.progress = nextProgress(watch.state.progress, node, (data.step as number | undefined) ?? null, (data.steps as number | undefined) ?? null);
       } else if (event === "output" && String(data.content_type).startsWith("image/")) {
         watch.state.preview = `/api/jobs/${job.id}/outputs/${data.id}`;
+      } else if (event === "output" && isResumeOutput(data)) {
+        watch.state.resume = (await readResume(job.id, String(data.id))) ?? watch.state.resume;
       } else if (event === "status" && TERMINAL.has(String(data.status))) {
         break;
       }

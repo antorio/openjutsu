@@ -5,6 +5,7 @@ import type { PublicJob } from "../lib/comfy.ts";
 import type { SetupRequest, SetupResult } from "../lib/setup.ts";
 import { nextProgress, type LiveProgress } from "../lib/progress.ts";
 import type { LiveState } from "../lib/live.ts";
+import type { Resume } from "../lib/resume.ts";
 import { clipCount, clipStarts } from "../lib/clips.ts";
 import { CLIP_SECONDS, DEFAULT_TARGET, MARGINS, MAX_SEED, MIN_SECTION_SECONDS, MOTION_SIZES, PLACES, placeStart, RESOLUTIONS, CUSTOM_SIZE, canvasSize, timecode, type Margin, type MotionSize, type Resolution, type Section, type Size } from "../lib/simple.ts";
 import { MAX_CHARACTERS } from "../lib/advanced.ts";
@@ -22,8 +23,8 @@ type Mode = "simple" | "advanced" | "object" | "post";
 type Post = "face" | "color";
 type Kind = "simple" | "mask" | "advanced" | "advanced_maxq" | "object" | "fit" | "face" | "color" | "people" | "montage";
 type TonePreset = { name: string; settings: Record<string, unknown> };
-// frames: the video, part and crop SAM saw
-type Run = { id: string; kind: Kind; margin: Margin; clips: number; clipSeconds: number; startedAt: number; frames: string };
+// frames: the video, part and crop SAM saw; resumable: generating again continues after the clips this run saves
+type Run = { id: string; kind: Kind; margin: Margin; clips: number; clipSeconds: number; startedAt: number; frames: string; resumable?: boolean };
 type PastRun = Run & { status?: string; result?: string };
 type Progress = LiveProgress;
 // The result video loading for post-processing: bytes so far and in all (0 when the server did not say).
@@ -295,6 +296,7 @@ export function Openjutsu() {
   const [job, setJob] = useState<PublicJob | null>(null);
   const [progress, setProgress] = useState<Progress | null>(null);
   const [preview, setPreview] = useState("");
+  const [resume, setResume] = useState<Resume | null>(null);
   const [streamError, setStreamError] = useState("");
   const fixLoad = useRef<AbortController | null>(null);
   const [fixing, setFixing] = useState<Fixing | null>(null);
@@ -415,6 +417,7 @@ export function Openjutsu() {
           if (live && !streaming) {
             if (live.progress) setProgress(live.progress);
             if (live.preview) setPreview(live.preview);
+            if (live.resume) setResume(live.resume);
           }
           if (TERMINAL.has(next.status)) return finish();
         }
@@ -443,6 +446,8 @@ export function Openjutsu() {
         setProgress((last) => nextProgress(last, event.node, event.step ?? null, event.steps ?? null));
       } else if (event.type === "preview") {
         setPreview(event.url);
+      } else if (event.type === "resume") {
+        setResume(event.resume);
       } else if (event.type === "error") {
         setStreamError(event.message);
       }
@@ -698,12 +703,13 @@ export function Openjutsu() {
       const response = await fetch("/api/jobs", { method: "POST", body: form });
       const body = await response.json();
       if (!response.ok) throw new Error(body.error ?? "Could not start the job.");
-      const next: Run = { id: body.id, kind, margin, clips: Math.max(clips, 1), clipSeconds: kind === "face" ? chunkSeconds : clipSeconds, startedAt: Date.now(), frames };
+      const next: Run = { id: body.id, kind, margin, clips: Math.max(clips, 1), clipSeconds: kind === "face" ? chunkSeconds : clipSeconds, startedAt: Date.now(), frames, resumable: body.resumable === true };
       writeRun(next);
       setHistory((list) => [next, ...list.filter((p) => p.id !== next.id)].slice(0, HISTORY_LENGTH));
       setJob(body);
       setProgress(null);
       setPreview("");
+      setResume(null);
       setStreamError("");
       setRun(next);
     } catch (error) {
@@ -739,6 +745,7 @@ export function Openjutsu() {
     setJob(null);
     setProgress(null);
     setPreview("");
+    setResume(null);
     setStreamError("");
   }
 
@@ -751,17 +758,17 @@ export function Openjutsu() {
 
   // Post-processing takes the result like any other source video, so the page loads all of it first. Through a tunnel
   // that takes a while, so the result panel shows how far it got, and any error, next to the buttons. Next.js sends the
-  // output without a Content-Length, so the size comes from the job.
+  // output without a Content-Length and the proxy lists outputs with size 0, so the size comes from a range request.
   async function fixResult(next: Post) {
     if (!job?.video || fixLoad.current) return;
-    const { url, name, size } = job.video;
+    const { url, name } = job.video;
     const load = (fixLoad.current = new AbortController());
     setFixError("");
     setFixing({ post: next, loaded: 0, total: 0 });
     try {
-      const response = await fetch(url, { signal: load.signal });
+      const response = await fetch(url, { signal: load.signal, headers: { Range: "bytes=0-" } });
       if (!response.ok || !response.body) throw new Error(`the server answered ${response.status}`);
-      const total = Number(response.headers.get("Content-Length")) || size || 0;
+      const total = Number(response.headers.get("Content-Range")?.match(/\/(\d+)$/)?.[1] ?? response.headers.get("Content-Length")) || 0;
       const reader = response.body.getReader();
       const parts: Uint8Array<ArrayBuffer>[] = [];
       let loaded = 0;
@@ -858,7 +865,7 @@ export function Openjutsu() {
       )}
       {run ? (
         <RunView
-          run={run} job={job} progress={progress} preview={preview} streamError={streamError} now={now}
+          run={run} job={job} progress={progress} preview={preview} resume={resume} streamError={streamError} now={now}
           before={video && same ? { url: video.url, start: whole ? 0 : part.start } : null}
           onCancel={cancel} onReset={reset} onFix={fixResult} fixing={fixing} fixError={fixError} onGenerate={!video || !same || submitting ? null : mode === "simple" && character ? () => submit("simple") : run.kind === "fit" && ready ? () => submit("object") : null}
           onUseBox={video && same ? (box) => { setPlacement([{ frame: Math.round((whole ? 0 : part.start) * 24), ...box }]); reset(); } : null}
@@ -1292,8 +1299,8 @@ export function Openjutsu() {
   );
 }
 
-function RunView({ run, job, progress, preview, streamError, now, before, onCancel, onReset, onFix, fixing, fixError, onGenerate, onUseBox, margin, onMargin, onRecheck, photos, onMontage, frames, onRetry }: {
-  run: Run; job: PublicJob | null; progress: Progress | null; preview: string; streamError: string; now: number;
+function RunView({ run, job, progress, preview, resume, streamError, now, before, onCancel, onReset, onFix, fixing, fixError, onGenerate, onUseBox, margin, onMargin, onRecheck, photos, onMontage, frames, onRetry }: {
+  run: Run; job: PublicJob | null; progress: Progress | null; preview: string; resume: Resume | null; streamError: string; now: number;
   before: { url: string; start: number } | null;
   onCancel: () => void; onReset: () => void; onFix: (post: Post) => void; fixing: Fixing | null; fixError: string; onGenerate: (() => void) | null;
   onUseBox: ((box: NonNullable<FitSummary["needed"]>) => void) | null;
@@ -1301,7 +1308,9 @@ function RunView({ run, job, progress, preview, streamError, now, before, onCanc
   photos: string[]; onMontage: ((tracks: string, labels: Label[]) => void) | null; frames: string; onRetry: (() => void) | null;
 }) {
   const status = job?.status ?? "queued";
-  const clips = Math.max(run.clips, progress?.clip ?? 1);
+  // A resumed run numbers its clips from the one it started at, and knows how many the plan has.
+  const clip = progress?.clip ? progress.clip + (resume?.startClip ?? 1) - 1 : null;
+  const clips = resume?.clips ?? Math.max(run.clips, clip ?? 1);
   const people = run.kind === "people";
   const mask = run.kind === "mask" || run.kind === "fit" || people;
 
@@ -1372,14 +1381,14 @@ function RunView({ run, job, progress, preview, streamError, now, before, onCanc
   else if (face) fraction = sampling ? 0.1 + 0.85 * (chunk - 1 + (progress!.steps ? (progress!.step ?? 0) / progress!.steps : 0)) / run.clips : chunk ? 0.97 : 0.05;
   else if (mask) fraction = progress?.classType === "SAM3_VideoTrack" && progress.steps ? (progress.step ?? 0) / progress.steps : 0;
   else if (progress?.classType === "MiniMaxH3ChainAssemble") fraction = 0.99;
-  else if (progress?.clip) fraction = (progress.clip - 1 + clipShare(progress)) / clips;
+  else if (clip) fraction = (clip - 1 + clipShare(progress!)) / clips;
 
   return (
     <section className="panel progress">
       <div className="row">
         <h2>{status === "queued" ? `Queued${job?.queuePosition ? ` (#${job.queuePosition})` : ""}` : people ? "Finding people" : run.kind === "fit" ? "Checking the fit" : mask ? "Checking the mask" : color ? "Fixing the colours"
           : face ? (sampling ? `Chunk ${chunk} of up to ${run.clips}` : chunk ? "Pasting the face back" : "Tracking the face")
-          : progress?.clip ? `Clip ${progress.clip} of ${clips > 1 || run.kind === "montage" ? "about " : ""}${clips}` : status === "running" && !progress ? "Running" : "Preparing"}</h2>
+          : clip ? `Clip ${clip} of ${!resume && (clips > 1 || run.kind === "montage") ? "about " : ""}${clips}` : status === "running" && !progress ? "Running" : "Preparing"}</h2>
         <span className="time">{elapsed(now - run.startedAt)}</span>
       </div>
       <div className="bar"><div style={{ width: `${Math.round(fraction * 100)}%` }} /></div>
@@ -1392,7 +1401,9 @@ function RunView({ run, job, progress, preview, streamError, now, before, onCanc
         <p className="error">{streamError}</p>
         <CopyDetails lines={[jobLine(run, job), `Stream error: ${streamError}`]} />
       </div>}
-      <p className="hint">{people ? "SAM tracks everyone over the whole video, then Qwen matches each person to a role." : mask ? "SAM tracks the whole video once, about a minute per 3 s of video." : color ? "Every frame goes through the filters, then the video is saved with its soundtrack." : face ? "The face is tracked over the whole video, then each chunk is regenerated; nothing is saved until the end." : "Each clip is saved as it finishes. Generating again starts over from the first clip."} You can close this page and come back.</p>
+      <p className="hint">{people ? "SAM tracks everyone over the whole video, then Qwen matches each person to a role." : mask ? "SAM tracks the whole video once, about a minute per 3 s of video." : color ? "Every frame goes through the filters, then the video is saved with its soundtrack." : face ? "The face is tracked over the whole video, then each chunk is regenerated; nothing is saved until the end." : resume && resume.startClip > 1 ? `Clips 1–${resume.startClip - 1} were saved by an earlier run with these inputs, so this one starts at clip ${resume.startClip}.`
+        : run.resumable ? "Each clip is saved as it finishes, so generating again with the same inputs continues after the saved clips."
+        : "Each clip is saved as it finishes. Generating again starts over from the first clip."} You can close this page and come back.</p>
       <div className="row">
         <button className="secondary" onClick={onCancel}>Cancel</button>
         <button className="secondary" onClick={onReset}>Back</button>

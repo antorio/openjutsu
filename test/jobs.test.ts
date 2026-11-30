@@ -157,7 +157,6 @@ test("a polled job reports its status, and a job the proxy forgot answers 404", 
   const done = await (await check(job.id)).json();
   assert.equal(done.status, "succeeded");
   assert.equal(done.video.url, `/api/jobs/${job.id}/outputs/${video.id}`);
-  assert.equal(done.video.size, video.size);
 
   response = await check("forgotten-job");
   assert.equal(response.status, 404);
@@ -285,6 +284,80 @@ test("a polled running job brings its latest progress and mask preview, read fro
   body = await check("?kind=simple");
   assert.equal(body.status, "succeeded");
   assert.equal(body.live, undefined, "a finished job has no live progress");
+  const watches = (globalThis as { [key: symbol]: Map<string, unknown> })[Symbol.for("openjutsu.live")];
+  await until(() => !watches.has(id));
+});
+
+test("a chain job's run name names its inputs, and with the resume node in ComfyUI it starts after the saved clips", async () => {
+  type Node = { class_type: string; inputs: Record<string, unknown> };
+  const video = mp4();
+  const picture = png();
+  const submitted = async (fields: Record<string, string | File>) => {
+    const response = await post(fields);
+    assert.equal(response.status, 202, JSON.stringify(await response.clone().json()));
+    const body = await response.json();
+    proxy.finish(body.id, "canceled");
+    const workflow = proxy.jobs.get(body.id)!.workflow as Record<string, Node>;
+    const start = Object.values(workflow).find((node) => node.class_type === "MiniMaxH3ChainLoopStart")!;
+    return { body, workflow, start, name: String(workflow.inputs_run_name.inputs.string_b) };
+  };
+
+  const first = await submitted({ ...SIMPLE, video, picture });
+  assert.equal(first.body.resumable, false);
+  assert.equal(first.start.inputs.start_clip, 1, "without the node, Loop Start starts at clip 1 as before");
+  assert.equal(first.workflow.resume_point, undefined);
+  assert.equal((await submitted({ ...SIMPLE, video, picture })).name, first.name, "the same inputs, the same run name");
+  assert.notEqual((await submitted({ ...SIMPLE, margin: "loose", video, picture })).name, first.name, "the mask margin is not in the Swap Plan's hash");
+  assert.notEqual((await submitted({ ...SIMPLE, video: mp4(), picture })).name, first.name);
+
+  proxy.state.resumeNode = true;
+  try {
+    const resumed = await submitted({ ...SIMPLE, video, picture });
+    assert.equal(resumed.body.resumable, true);
+    assert.equal(resumed.name, first.name, "the resume node is added after the run is named");
+    assert.deepEqual(resumed.start.inputs.start_clip, ["resume_point", 0]);
+    assert.deepEqual(resumed.workflow.resume_point.inputs, { plan: resumed.start.inputs.plan, source_timeline: resumed.start.inputs.source_timeline });
+    // Post-processing has no clips to resume.
+    const face = await post({ mode: "face", style: "photo", seed: "1", clip_seconds: "6", steps: "8", model: "base.safetensors", video: mp4(), picture: png() });
+    const faceBody = await face.json();
+    proxy.finish(faceBody.id, "canceled");
+    assert.equal(faceBody.resumable, undefined);
+  } finally {
+    proxy.state.resumeNode = false;
+  }
+});
+
+test("where a resumed job started reaches the page through the event stream and through polls, and is not the job's data", async () => {
+  proxy.state.resumeNode = true;
+  let id = "";
+  try {
+    id = (await (await post({ ...SIMPLE, video: mp4(), picture: png() })).json()).id;
+  } finally {
+    proxy.state.resumeNode = false;
+  }
+  const { GET: events } = await import("../app/api/jobs/[id]/events/route.ts");
+  const abort = new AbortController();
+  const stream = await events(new Request(`http://127.0.0.1:3000/api/jobs/${id}/events?kind=simple`, { signal: abort.signal }), { params: Promise.resolve({ id }) });
+  const reader = stream.body!.getReader();
+  let text = "";
+  while (!text.includes('"type":"resume"')) text += new TextDecoder().decode((await reader.read()).value);
+  abort.abort();
+  assert.ok(text.includes('{"type":"resume","resume":{"startClip":3,"clips":5}}'), text);
+
+  const check = async () => (await getJobRoute(new Request(`http://127.0.0.1:3000/api/jobs/${id}?kind=simple`), { params: Promise.resolve({ id }) })).json();
+  let body = await check();
+  for (let waited = 0; !body.live?.resume && waited < 4000; waited += 50) {
+    await sleep(50);
+    body = await check();
+  }
+  assert.deepEqual(body.live.resume, { startClip: 3, clips: 5 });
+
+  const resumeFile = [...proxy.assets.values()].find((asset) => asset.jobId === id && asset.filePath.startsWith("openjutsu_resume_"))!;
+  proxy.finish(id, "succeeded", [proxy.output(id, "video/mp4", "mp4"), resumeFile]);
+  body = await check();
+  assert.equal(body.status, "succeeded");
+  assert.ok(body.video);
+  assert.equal(body.data, null, "the resume file is not what Find people or a montage reports");
   const watches = (globalThis as { [key: symbol]: Map<string, unknown> })[Symbol.for("openjutsu.live")];
   await until(() => !watches.has(id));
 });

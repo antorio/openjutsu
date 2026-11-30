@@ -2,7 +2,8 @@ name: Linux setup
 
 # Runs scripts/linux/setup.sh and start.sh on Ubuntu 22.04 (Colab's release) with a CPU PyTorch standing in for
 # Colab's preinstalled one and a stub nvidia-smi, skipping the model files over 700 MB. Then it checks, through the
-# Cloudflare quick tunnel as a browser would, that every mode's custom nodes are registered.
+# Cloudflare quick tunnel as a browser would, that every mode's custom nodes are registered, and runs Openjutsu's resume
+# node against the installed ComfyUI and Context Loop.
 on:
   push:
     paths:
@@ -10,6 +11,7 @@ on:
       - notebooks/**
       - patch_proxy.py
       - patches/**
+      - custom_nodes/**
       - .github/workflows/linux-setup.yml
   workflow_dispatch:
 
@@ -67,6 +69,12 @@ jobs:
           sleep 11
           cat "$OPENJUTSU_HOME/logs/memory.log"
           test -s "$OPENJUTSU_HOME/logs/memory.log"
+
+      - name: The resume node is in ComfyUI and picks the right clip
+        run: |
+          curl -fsS http://127.0.0.1:8188/object_info/OpenjutsuResumePoint | grep -q '"OpenjutsuResumePoint"'
+          python3 custom_nodes/ComfyUI-Openjutsu/test_resume_choice.py
+          COMFYUI_PATH="$OPENJUTSU_HOME/ComfyUI" python3 custom_nodes/ComfyUI-Openjutsu/test_resume.py
 
       - name: Check every mode through the tunnel
         env:

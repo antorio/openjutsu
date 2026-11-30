@@ -11,13 +11,14 @@ import { OBJECT_PICTURE, OBJECT_VIDEO, pruneFit, pruneObject, type ObjectSetting
 import { FACE_PICTURE, FACE_VIDEO, pruneFace, useInstalledDetectors, type FaceSettings } from "./face.ts";
 import { COLOR_VIDEO, pruneColor, type ColorSettings } from "./color.ts";
 import { PEOPLE_NODES, peopleRoles, pruneMontage, type Review } from "./montage.ts";
+import { nameRunByInputs, parseResume, RESUME_FILE, RESUME_NODE, resumeAfterSavedClips, type Resume } from "./resume.ts";
 
 export type PublicJob = {
   id: string;
   status: string;
   queuePosition: number | null;
   error: string | null;
-  video: { id: string; name: string; url: string; size: number } | null; // size in bytes
+  video: { id: string; name: string; url: string } | null;
   data: string | null; // JSON: what Find people found, or who a montage kept as they are
 };
 
@@ -81,13 +82,13 @@ function jobErrorMessage(error: unknown) {
 
 export function publicJob(job: Job): PublicJob {
   const video = job.outputs.find((output) => output.contentType.startsWith("video/"));
-  const data = job.outputs.find((output) => output.contentType === "application/json");
+  const data = job.outputs.find((output) => output.contentType === "application/json" && !RESUME_FILE.test(output.name));
   return {
     id: job.id,
     status: job.status,
     queuePosition: job.queuePosition,
     error: job.error ? jobErrorMessage(job.error) : null,
-    video: video ? { id: video.id, name: video.name, url: `/api/jobs/${job.id}/outputs/${video.id}`, size: video.sizeBytes } : null,
+    video: video ? { id: video.id, name: video.name, url: `/api/jobs/${job.id}/outputs/${video.id}` } : null,
     data: data ? `/api/jobs/${job.id}/outputs/${data.id}` : null,
   };
 }
@@ -134,7 +135,16 @@ async function releaseWhenDone(comfy: Comfy, job: Job, ids: string[]) {
   await release(comfy, ids);
 }
 
-async function submit(comfy: Comfy, workflow: Workflow) {
+// A chain job's run name names its exact inputs, and with Openjutsu's resume node in ComfyUI it starts after the clips an
+// earlier run with those inputs saved (lib/resume.ts). Whether it can is returned, for the page to say so.
+async function chainJob(graph: ApiGraph, files: StoredFile[]) {
+  await nameRunByInputs(graph, files.map((file) => file.path));
+  const resumable = await comfyUi(`/object_info/${RESUME_NODE}`, 5000).then((info) => !!info?.[RESUME_NODE], () => false);
+  if (resumable) resumeAfterSavedClips(graph);
+  return resumable;
+}
+
+async function submit(comfy: Comfy, workflow: Workflow, resumable?: boolean): Promise<PublicJob & { resumable?: boolean }> {
   const assets = Object.values(workflow.json).flatMap((node) => Object.values((node as { inputs?: object }).inputs ?? {})).filter((value) => value instanceof Asset);
   const ids: string[] = [];
   try {
@@ -144,7 +154,7 @@ async function submit(comfy: Comfy, workflow: Workflow) {
     }
     const job = await comfy.submit(workflow);
     void releaseWhenDone(comfy, job, ids);
-    return publicJob(job);
+    return resumable === undefined ? publicJob(job) : { ...publicJob(job), resumable };
   } catch (error) {
     await release(comfy, ids);
     throw error;
@@ -158,10 +168,11 @@ export async function submitSimple(video: StoredFile, section: Section, picture:
   applyModel(graph, model);
   setSection(graph, NODES.video, section);
   setLoadSize(graph, NODES.video, loadSize(source, settings.resolution));
+  const resumable = await chainJob(graph, [video, picture]);
   const workflow = comfy.workflows.fromJson(graph);
   workflow.setInput(NODES.video, "video", upload(comfy, video));
   workflow.setInput(NODES.picture, "image", upload(comfy, picture));
-  return submit(comfy, workflow);
+  return submit(comfy, workflow, resumable);
 }
 
 export async function submitAdvanced(video: StoredFile, section: Section, pictures: StoredFile[], settings: AdvancedSettings, maxQuality: boolean, model: ModelSettings, source: Size | null = null) {
@@ -170,10 +181,11 @@ export async function submitAdvanced(video: StoredFile, section: Section, pictur
   applyModel(graph, model);
   setSection(graph, nodeByTitle(graph, VIDEO), section);
   setLoadSize(graph, nodeByTitle(graph, VIDEO), loadSize(source, settings.resolution));
+  const resumable = await chainJob(graph, [video, ...pictures]);
   const workflow = comfy.workflows.fromJson(graph);
   workflow.setInput(nodeByTitle(graph, VIDEO), "video", upload(comfy, video));
   for (const [i, picture] of pictures.entries()) workflow.setInput(nodeByTitle(graph, `Picture ${i + 1}`), "image", upload(comfy, picture));
-  return submit(comfy, workflow);
+  return submit(comfy, workflow, resumable);
 }
 
 export async function submitObject(video: StoredFile, section: Section, picture: StoredFile | null, settings: ObjectSettings, model: ModelSettings, source: Size | null = null) {
@@ -182,10 +194,12 @@ export async function submitObject(video: StoredFile, section: Section, picture:
   applyModel(graph, model);
   setSection(graph, nodeByTitle(graph, OBJECT_VIDEO), section);
   setLoadSize(graph, nodeByTitle(graph, OBJECT_VIDEO), loadSize(source, settings.resolution));
+  const used = picture && settings.mode !== "remove" ? picture : null;
+  const resumable = await chainJob(graph, used ? [video, used] : [video]);
   const workflow = comfy.workflows.fromJson(graph);
   workflow.setInput(nodeByTitle(graph, OBJECT_VIDEO), "video", upload(comfy, video));
-  if (picture && settings.mode !== "remove") workflow.setInput(nodeByTitle(graph, OBJECT_PICTURE), "image", upload(comfy, picture));
-  return submit(comfy, workflow);
+  if (used) workflow.setInput(nodeByTitle(graph, OBJECT_PICTURE), "image", upload(comfy, used));
+  return submit(comfy, workflow, resumable);
 }
 
 export async function submitFit(video: StoredFile, section: Section, placement: PlacementKeyframe[], resolution: Resolution, action = "", source: Size | null = null) {
@@ -237,10 +251,11 @@ export async function submitMontage(video: StoredFile, section: Section, picture
   applyModel(graph, model);
   setSection(graph, nodeByTitle(graph, VIDEO), section);
   setLoadSize(graph, nodeByTitle(graph, VIDEO), loadSize(source, settings.resolution));
+  const resumable = await chainJob(graph, [video, ...pictures]);
   const workflow = comfy.workflows.fromJson(graph);
   workflow.setInput(nodeByTitle(graph, VIDEO), "video", upload(comfy, video));
   for (const [i, picture] of pictures.entries()) workflow.setInput(nodeByTitle(graph, `Picture ${i + 1}`), "image", upload(comfy, picture));
-  return submit(comfy, workflow);
+  return submit(comfy, workflow, resumable);
 }
 
 export async function submitPeople(video: StoredFile, section: Section, roles: string[], resolution: Resolution, describer?: string, source: Size | null = null) {
@@ -310,4 +325,14 @@ export async function getOutput(jobId: string, outputId: string, range: string |
   if (!output && (!asset || asset.job_id !== job.id)) throw new HttpError(404, "This job has no such output.");
   const { url } = output ? await output.getDownloadUrl() : await low().getAssetContentUrl(outputId);
   return { name: output?.name ?? asset?.file_path ?? outputId, response: await fetch(url, { headers: range ? { Range: range } : {} }) };
+}
+
+// What the resume node saved for this job (lib/resume.ts); null if it cannot be read.
+export async function readResume(jobId: string, outputId: string): Promise<Resume | null> {
+  try {
+    const { response } = await getOutput(jobId, outputId, null);
+    return response.ok ? parseResume(await response.json()) : null;
+  } catch {
+    return null;
+  }
 }

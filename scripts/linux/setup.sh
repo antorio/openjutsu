@@ -197,6 +197,15 @@ for entry in "${PACKS[@]}"; do
     "$PYTHON" -m pip install -q -r "$dir/requirements.txt" -c "$CONSTRAINTS" || warn "$name: some requirements failed to install. Openjutsu's setup check lists its nodes if they do not load."
   fi
 done
+# Openjutsu's own nodes live in this repository (custom_nodes/ComfyUI-Openjutsu); a link keeps them current with each pull.
+# Without them, generating again starts every chain over from its first clip.
+link="$COMFYUI_DIR/custom_nodes/ComfyUI-Openjutsu"
+if [[ -L $link || ! -e $link ]]; then
+  ln -sfn "$REPO_DIR/custom_nodes/ComfyUI-Openjutsu" "$link"
+  echo "ComfyUI-Openjutsu linked from this repository"
+else
+  warn "$link is not a link to this repository, so it was left as it is."
+fi
 if [[ $WITH_FACE == 1 ]]; then
   # InsightFace (identity matching in Fix faces) runs on ONNX Runtime. insightface itself requires the CPU-only
   # onnxruntime, which writes the same onnxruntime/ folder as onnxruntime-gpu; whichever was installed last wins, and

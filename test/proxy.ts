@@ -16,7 +16,8 @@ export async function fakeProxy() {
     UNETLoader: ["base.safetensors"], LoraLoaderModelOnly: ["style.safetensors", "minimax_h3_DMAD.safetensors"],
     CLIPLoader: ["encoder.safetensors"], VAELoader: ["video.safetensors", "audio.safetensors"],
   };
-  const state = { rejectJobs: false };
+  // resumeNode: ComfyUI lists Openjutsu's resume node (custom_nodes/ComfyUI-Openjutsu).
+  const state = { rejectJobs: false, resumeNode: false };
   let base = "";
 
   const json = (response: ServerResponse, status: number, body: unknown) => {
@@ -58,6 +59,8 @@ export async function fakeProxy() {
     const path = url.pathname;
     let match: RegExpMatchArray | null;
     if ((match = path.match(/^\/object_info\/(\w+)$/))) {
+      // ComfyUI answers {} for a node it does not have.
+      if (match[1] === "OpenjutsuResumePoint") return json(response, 200, state.resumeNode ? { OpenjutsuResumePoint: { input: { required: {} } } } : {});
       const node = match[1] as keyof typeof models;
       const input = { UNETLoader: "unet_name", LoraLoaderModelOnly: "lora_name", CLIPLoader: "clip_name", VAELoader: "vae_name" }[node];
       return models[node] ? json(response, 200, { [node]: { input: { required: { [input]: [models[node]] } } } }) : missing(response);
@@ -97,8 +100,8 @@ export async function fakeProxy() {
       jobs.set(job.id, job);
       return json(response, 201, jobJson(job));
     }
-    // The proxy's event stream for a running job: its status, a sampler step and a mask preview, then the end once the
-    // test finishes the job.
+    // The proxy's event stream for a running job: its status, a sampler step and a mask preview (and with the resume node,
+    // the JSON it saves: this run starts at clip 3 of 5), then the end once the test finishes the job.
     if (request.method === "GET" && (match = path.match(/^\/api\/v2\/jobs\/([^/]+)\/events$/))) {
       const job = jobs.get(match[1]);
       if (!job) return missing(response);
@@ -107,6 +110,11 @@ export async function fakeProxy() {
       frame("status", { status: "running", queue_position: null });
       frame("progress", { current_node: "60", step: 2, steps: 6, value: 0.33 });
       frame("output", { id: `preview-${job.id}`, content_type: "image/png" });
+      if (JSON.stringify(job.workflow).includes('"OpenjutsuResumePoint"')) {
+        const resume = { id: randomUUID(), hash: "", size: 0, contentType: "application/json", filePath: "openjutsu_resume_00001_.json", jobId: job.id, body: JSON.stringify({ start_clip: 3, clips: 5, reason: "clips 1-2 were saved by an earlier run" }) };
+        assets.set(resume.id, resume);
+        frame("output", { id: resume.id, content_type: resume.contentType, name: resume.filePath });
+      }
       const ended = setInterval(() => {
         if (job.status === "queued" || job.status === "running") return;
         clearInterval(ended);

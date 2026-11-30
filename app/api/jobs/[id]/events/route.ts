@@ -1,13 +1,15 @@
 import { apiAccess, validateJobId } from "../../../../../lib/http.ts";
 import { NotFound } from "@comfyorg/sdk";
-import { getJob, JOB_KINDS, loadGraph, publicJob, rawJobEvents, TERMINAL, type JobKind } from "../../../../../lib/comfy.ts";
+import { getJob, JOB_KINDS, loadGraph, publicJob, rawJobEvents, readResume, TERMINAL, type JobKind } from "../../../../../lib/comfy.ts";
 import { nodeDescriber } from "../../../../../lib/progress.ts";
+import { isResumeOutput } from "../../../../../lib/resume.ts";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 // Server-sent events for the progress view, with node ids turned into node titles and clip
-// numbers. One upstream connection per request; the page's EventSource reconnects.
+// numbers (counted from the clip the run started at, which a "resume" event gives when it is not 1). One upstream
+// connection per request; the page's EventSource reconnects.
 export async function GET(request: Request, { params }: { params: Promise<{ id: string }> }) {
   const denied = apiAccess(request);
   if (denied) return denied;
@@ -37,6 +39,9 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
               if (TERMINAL.has(String(data.status))) break;
             } else if (event === "output" && String(data.content_type).startsWith("image/")) {
               send({ type: "preview", url: `/api/jobs/${id}/outputs/${data.id}` });
+            } else if (event === "output" && isResumeOutput(data)) {
+              const resume = await readResume(id, String(data.id));
+              if (resume) send({ type: "resume", resume });
             }
           }
           send({ type: "job", job: publicJob(await job.refresh()) });
