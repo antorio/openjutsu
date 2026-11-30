@@ -144,6 +144,7 @@ input[type="range"] { accent-color: var(--accent); width: 220px; max-width: 100%
 .primary:disabled { opacity: 0.4; }
 .go .primary { min-width: 240px; }
 .secondary { background: var(--panel-2); border: 1px solid var(--line); border-radius: 12px; padding: 10px 20px; justify-self: start; }
+.result .secondary:disabled { opacity: 0.5; }
 
 .progress .time { color: var(--muted); font-variant-numeric: tabular-nums; }
 .bar { height: 8px; background: var(--panel-2); border-radius: 99px; overflow: hidden; }

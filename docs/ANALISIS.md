@@ -101,7 +101,12 @@ Daftar `JOB_KINDS` ada di `lib/comfy.ts:47`.
   - mengganti file UNET, encoder teks H3, dan VAE;
   - mengganti node berjudul "DMAD LoRA" dengan rantai berisi 0–4 LoRA;
   - kalau Spectrum dipilih, menyisipkan `SpectrumApplyMiniMaxH3` di depan setiap guider.
-- **Resume.** Klip yang sudah jadi disimpan oleh Context Loop, dan rerun dengan input yang sama melanjutkan dari klip terakhir. Identitas run-nya:
+- **Resume.** Context Loop menyimpan setiap klip yang selesai, tetapi **app ini tidak pernah melanjutkan run** **[V]**.
+  - Loop Start di `simple.api.json` memakai `start_clip: 1`, dan tidak ada kode app yang mengubahnya. Saya cek dengan grep `start_clip` di `lib/`, `app/`, dan `components/`.
+  - `_initial_state` di `chain_nodes.py` hanya memuat checkpoint kalau `start_clip > 1`. Dengan `start_clip: 1`, run dimulai dari klip 1 dengan daftar segmen kosong.
+  - `docs/RUNS_AND_RECOVERY.md` Context Loop juga menyebut: untuk resume scene N, set `start_clip: N`.
+  - Jadi klaim README upstream ("Running the same inputs again resumes from the last finished clip") salah untuk app ini. Generate ulang selalu merender semua klip dari awal.
+  - Identitas run di bawah ini hanya menentukan folder checkpoint, dan baru dipakai kalau Loop Start di-set ke klip berikutnya secara manual:
   - `run_hash` di pack oneclick-swap: SHA-1 dari frame sampel (setiap frame ke-24, setiap piksel ke-32, rata-rata kanal warna), foto, dan settings. Audio tidak ikut **[V]**, saya baca fungsinya.
   - App menambahkan akhiran untuk ukuran motion ref (`_motion768`) dan untuk komponen model non-default (`_model<fnv1a>`).
   - Hash ini lemah. Video berbeda bisa mendapat hash yang sama. PR #27 dan #11 menyatakan hal ini disertai bukti **[B]**, dan cara kerja fungsinya mendukung klaim itu **[S]**.
@@ -273,7 +278,14 @@ Pada 30 November dini hari, run berikutnya dengan `--fast-disk` mati setelah kli
 - **[V]** Wrapper mencatat SIGKILL, dan grafik RAM naik terus sampai 53 GB.
 - **[V]** Dari `comfy_execution/caching.py` dan `execution.py`: cache "RAM pressure" mengisi RAM sampai sisa 10% (±5 GB). Setelah itu ia membuang entri **terbesar** lebih dulu, yaitu frame seluruh part. Klip berikutnya lalu memuat frame itu lagi, karena node yang tidak ada di cache dijalankan ulang (`graph.py:146`).
 - **[S]** Lonjakan saat memuat ulang lebih besar dari sisa 5 GB itu.
-- Perbaikannya, di bawah 64 GB RAM: `--cache-ram 16`, plus `logs/memory.log` yang mencatat RAM setiap 10 detik. |
+- Perbaikannya, di bawah 64 GB RAM: `--cache-ram 16`, plus `logs/memory.log` yang mencatat RAM setiap 10 detik.
+
+Pada 30 November, swap 30 detik yang sama selesai dengan `--fast-disk` dan `--cache-ram 16`, menurut laporan pengguna.
+- Run itu merender ketujuh klip dari awal (lihat catatan Resume di atas), bukan melanjutkan dari klip 6.
+- Pengguna melaporkan karakternya ter-swap sampai detik ±21, tetapi tidak di 9 detik terakhir.
+- **[V]** Dengan klip default 6 detik dan tanpa cut, `clip_plan` membagi 720 frame menjadi 7 klip. Klip 6 mulai di frame 510, yaitu 21,25 detik. Jadi batasnya jatuh tepat di awal klip 6.
+- **[V]** Setiap klip menjalankan SAM 3.1 sendiri pada frame klip itu (`SAM frames for this clip`). `H3PeopleMask` dengan `max_people: 1` lalu memilih objek dengan area terbesar **di klip itu**. Kalau SAM tidak menemukan apa pun, mask-nya kosong: tidak ada area yang di-generate ulang, jadi orang aslinya tetap terlihat di klip itu.
+- **[S]** Penyebabnya, mask klip 6–7 kosong atau jatuh ke orang lain. **[B]** Belum dicek dengan mask preview klip tersebut. |
 | #45 | `select: 'largest'` ditolak | Terverifikasi, lihat bagian 6. Pin 1.0.0 menyelesaikannya |
 | #46 | gagal kalau video tidak ada audionya | Kode sudah menangani sejak 25 Oktober (`H3SoundtrackOrSilence`). Issue ini tanggal 2 November dan tanpa log, jadi penyebabnya tidak bisa dipastikan. Kemungkinan pack-nya versi lama **[S]** |
 | #51 | setup check melaporkan `bbox\face_yolov8m.pt` hilang | Setup check sudah menyamakan `\` dan `/`, jadi pesan ini **bukan** disebabkan backslash. Penyebabnya: daftar detektor FaceRefine tidak memuat file itu, kemungkinan karena Subpack tidak terpasang atau file tidak ada di `models/ultralytics/bbox` **[S]** |
@@ -324,6 +336,11 @@ Pada 30 November dini hari, run berikutnya dengan `--fast-disk` mati setelah kli
 4. **CUSTOM_NODES_REPORT sudah usang.** Laporan itu masih menyebut `control.api.json` (Object swap ControlNet), padahal file itu sudah dihapus di #23 (`4af1a70`).
 5. **`.env.example` menyebut `COMFYUI_URL` hanya untuk pemilih model**, padahal setiap job dan seluruh From picture bergantung padanya (lihat bagian 2). Komentarnya sudah saya perbaiki.
 6. **Encoder teks H3 default berasal dari repo komunitas**, bukan dari Comfy-Org (lihat tabel model).
+7. **Tombol Fix faces dan Fix colours di halaman hasil tampak tidak bereaksi** **[V]**, dicoba di browser dengan fake backend yang mengirim video 1,3 MB/s.
+   - `fixResult` mengunduh seluruh video hasil ke browser sebelum pindah ke Post-processing. Selama itu halaman tidak menampilkan apa pun.
+   - Kalau unduhan gagal, error-nya muncul di bagian atas halaman, jauh dari tombol.
+   - Next.js juga membuang `Content-Length` dari response route output, jadi total ukurannya tidak diketahui dari header.
+   - Sekarang panel hasil menampilkan progres unduhan dengan ukuran dari job (`sizeBytes`), menonaktifkan tombol selama mengunduh, dan menampilkan error tepat di bawah tombol.
 
 ---
 
@@ -347,6 +364,7 @@ Pada 30 November dini hari, run berikutnya dengan `--fast-disk` mati setelah kli
 | "Spesifikasi minimal VRAM ≥24 GB" | itu saran saya, bukan syarat | konfigurasi yang diuji penulis: 16 GB VRAM dan 64 GB RAM |
 | "COMFYUI_REF v0.43.0 = versi terbaru saat workflow terakhir diubah" | **salah** | saat itu sudah ada v0.43.2. Versi yang dipakai penulis tidak tercatat. Default sudah diganti ke v0.43.2 |
 | DMAD tidak ada dengan nama persis | **salah** (sudah dikoreksi) | ada di Kijai/MiniMax-H3-experimental, repo komunitas |
+| "Generate ulang dengan input sama akan lanjut dari klip 6" (30 November) | **salah** | app selalu mulai dari klip 1 (`start_clip: 1`). Lihat catatan Resume di bagian 3 |
 | BFL mengganti nama FLUX pada 17 Oktober, byte-nya identik | dilebih-lebihkan | lihat catatan FLUX: kedua mirror identik, ukuran BFL sama, hash BFL tertutup |
 | 131/131 tes lolos | benar | sekarang 132/132 setelah tes baru saya |
 | openjutsu.tsx 1.534 baris, start script hanya Windows, `.gitignore` mengecualikan CLAUDE.md dan AGENTS.md | benar | – |

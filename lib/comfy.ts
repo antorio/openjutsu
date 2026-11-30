@@ -17,7 +17,7 @@ export type PublicJob = {
   status: string;
   queuePosition: number | null;
   error: string | null;
-  video: { id: string; name: string; url: string } | null;
+  video: { id: string; name: string; url: string; size: number } | null; // size in bytes
   data: string | null; // JSON: what Find people found, or who a montage kept as they are
 };
 
@@ -87,7 +87,7 @@ export function publicJob(job: Job): PublicJob {
     status: job.status,
     queuePosition: job.queuePosition,
     error: job.error ? jobErrorMessage(job.error) : null,
-    video: video ? { id: video.id, name: video.name, url: `/api/jobs/${job.id}/outputs/${video.id}` } : null,
+    video: video ? { id: video.id, name: video.name, url: `/api/jobs/${job.id}/outputs/${video.id}`, size: video.sizeBytes } : null,
     data: data ? `/api/jobs/${job.id}/outputs/${data.id}` : null,
   };
 }

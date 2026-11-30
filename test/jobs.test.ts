@@ -157,6 +157,7 @@ test("a polled job reports its status, and a job the proxy forgot answers 404", 
   const done = await (await check(job.id)).json();
   assert.equal(done.status, "succeeded");
   assert.equal(done.video.url, `/api/jobs/${job.id}/outputs/${video.id}`);
+  assert.equal(done.video.size, video.size);
 
   response = await check("forgotten-job");
   assert.equal(response.status, 404);

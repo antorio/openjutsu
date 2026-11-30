@@ -26,6 +26,8 @@ type TonePreset = { name: string; settings: Record<string, unknown> };
 type Run = { id: string; kind: Kind; margin: Margin; clips: number; clipSeconds: number; startedAt: number; frames: string };
 type PastRun = Run & { status?: string; result?: string };
 type Progress = LiveProgress;
+// The result video loading for post-processing: bytes so far and in all (0 when the server did not say).
+type Fixing = { post: Post; loaded: number; total: number };
 
 const TERMINAL = new Set(["succeeded", "failed", "canceled", "expired"]);
 const RUN_KEY = "openjutsu.run";
@@ -142,6 +144,8 @@ function elapsed(ms: number) {
   const s = Math.max(0, Math.floor(ms / 1000));
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
 }
+
+const megabytes = (bytes: number) => (bytes / 1e6).toFixed(1);
 
 // Rough share of a clip done at each node: the sampler is most of the time.
 function clipShare(progress: Progress) {
@@ -292,6 +296,9 @@ export function Openjutsu() {
   const [progress, setProgress] = useState<Progress | null>(null);
   const [preview, setPreview] = useState("");
   const [streamError, setStreamError] = useState("");
+  const fixLoad = useRef<AbortController | null>(null);
+  const [fixing, setFixing] = useState<Fixing | null>(null);
+  const [fixError, setFixError] = useState("");
   const [now, setNow] = useState(Date.now());
   const [restored, setRestored] = useState(false);
 
@@ -721,6 +728,10 @@ export function Openjutsu() {
   }
 
   function reset() {
+    fixLoad.current?.abort();
+    fixLoad.current = null;
+    setFixing(null);
+    setFixError("");
     setFormError("");
     setSetup(null);
     writeRun(null);
@@ -738,17 +749,42 @@ export function Openjutsu() {
     setRun(past);
   }
 
+  // Post-processing takes the result like any other source video, so the page loads all of it first. Through a tunnel
+  // that takes a while, so the result panel shows how far it got, and any error, next to the buttons. Next.js sends the
+  // output without a Content-Length, so the size comes from the job.
   async function fixResult(next: Post) {
-    if (!job?.video) return;
-    setFormError("");
+    if (!job?.video || fixLoad.current) return;
+    const { url, name, size } = job.video;
+    const load = (fixLoad.current = new AbortController());
+    setFixError("");
+    setFixing({ post: next, loaded: 0, total: 0 });
     try {
-      const response = await fetch(job.video.url);
-      if (!response.ok) throw new Error();
-      const blob = await response.blob();
-      chooseVideo([new File([blob], job.video.name, { type: blob.type || "video/mp4" })]);
-    } catch {
-      setFormError("Could not load the result video. Download it and choose it in Post-processing.");
+      const response = await fetch(url, { signal: load.signal });
+      if (!response.ok || !response.body) throw new Error(`the server answered ${response.status}`);
+      const total = Number(response.headers.get("Content-Length")) || size || 0;
+      const reader = response.body.getReader();
+      const parts: Uint8Array<ArrayBuffer>[] = [];
+      let loaded = 0;
+      let shown = 0;
+      for (let part = await reader.read(); !part.done; part = await reader.read()) {
+        parts.push(part.value);
+        loaded += part.value.length;
+        if (loaded - shown >= 256 * 1024) {
+          shown = loaded;
+          setFixing({ post: next, loaded, total });
+        }
+      }
+      chooseVideo([new File(parts, name, { type: response.headers.get("Content-Type") || "video/mp4" })]);
+    } catch (error) {
+      if (load.signal.aborted) return;
+      const reason = error instanceof Error && error.message ? ` (${error.message})` : "";
+      setFixError(`Could not load the result video${reason}. Download it and choose it in Post-processing.`);
       return;
+    } finally {
+      if (fixLoad.current === load) {
+        fixLoad.current = null;
+        setFixing(null);
+      }
     }
     reset();
     setMode("post");
@@ -824,7 +860,7 @@ export function Openjutsu() {
         <RunView
           run={run} job={job} progress={progress} preview={preview} streamError={streamError} now={now}
           before={video && same ? { url: video.url, start: whole ? 0 : part.start } : null}
-          onCancel={cancel} onReset={reset} onFix={fixResult} onGenerate={!video || !same || submitting ? null : mode === "simple" && character ? () => submit("simple") : run.kind === "fit" && ready ? () => submit("object") : null}
+          onCancel={cancel} onReset={reset} onFix={fixResult} fixing={fixing} fixError={fixError} onGenerate={!video || !same || submitting ? null : mode === "simple" && character ? () => submit("simple") : run.kind === "fit" && ready ? () => submit("object") : null}
           onUseBox={video && same ? (box) => { setPlacement([{ frame: Math.round((whole ? 0 : part.start) * 24), ...box }]); reset(); } : null}
           margin={margin} onMargin={setMargin} onRecheck={video && !submitting ? () => submit("mask") : null}
           photos={shown.map((c) => c.url)}
@@ -1256,10 +1292,10 @@ export function Openjutsu() {
   );
 }
 
-function RunView({ run, job, progress, preview, streamError, now, before, onCancel, onReset, onFix, onGenerate, onUseBox, margin, onMargin, onRecheck, photos, onMontage, frames, onRetry }: {
+function RunView({ run, job, progress, preview, streamError, now, before, onCancel, onReset, onFix, fixing, fixError, onGenerate, onUseBox, margin, onMargin, onRecheck, photos, onMontage, frames, onRetry }: {
   run: Run; job: PublicJob | null; progress: Progress | null; preview: string; streamError: string; now: number;
   before: { url: string; start: number } | null;
-  onCancel: () => void; onReset: () => void; onFix: (post: Post) => void; onGenerate: (() => void) | null;
+  onCancel: () => void; onReset: () => void; onFix: (post: Post) => void; fixing: Fixing | null; fixError: string; onGenerate: (() => void) | null;
   onUseBox: ((box: NonNullable<FitSummary["needed"]>) => void) | null;
   margin: Margin; onMargin: (margin: Margin) => void; onRecheck: (() => void) | null;
   photos: string[]; onMontage: ((tracks: string, labels: Label[]) => void) | null; frames: string; onRetry: (() => void) | null;
@@ -1298,9 +1334,16 @@ function RunView({ run, job, progress, preview, streamError, now, before, onCanc
         {run.kind === "montage" && job.data && <KeptNote url={job.data} />}
         <div className="row">
           <a className="primary" href={`${job.video.url}?download`} download={job.video.name}>Download MP4</a>
-          {POSTS.filter((p) => p.id !== run.kind).map((p) => <button key={p.id} className="secondary" onClick={() => onFix(p.id)}>{p.label}</button>)}
+          {POSTS.filter((p) => p.id !== run.kind).map((p) => <button key={p.id} className="secondary" disabled={!!fixing} onClick={() => onFix(p.id)}>{p.label}</button>)}
           <button className="secondary" onClick={onReset}>{run.kind === "object" ? "New edit" : run.kind === "face" || run.kind === "color" ? "Fix another" : "New swap"}</button>
         </div>
+        {fixing && <>
+          <p className="hint" role="status">
+            Loading the video for {POSTS.find((p) => p.id === fixing.post)!.label.toLowerCase()}: {megabytes(fixing.loaded)}{fixing.total ? ` of ${megabytes(fixing.total)}` : ""} MB
+          </p>
+          <div className="bar"><div style={{ width: `${fixing.total ? Math.round((fixing.loaded / fixing.total) * 100) : 0}%` }} /></div>
+        </>}
+        {fixError && <p className="error" role="alert">{fixError}</p>}
       </section>
     );
   }
@@ -1349,7 +1392,7 @@ function RunView({ run, job, progress, preview, streamError, now, before, onCanc
         <p className="error">{streamError}</p>
         <CopyDetails lines={[jobLine(run, job), `Stream error: ${streamError}`]} />
       </div>}
-      <p className="hint">{people ? "SAM tracks everyone over the whole video, then Qwen matches each person to a role." : mask ? "SAM tracks the whole video once, about a minute per 3 s of video." : color ? "Every frame goes through the filters, then the video is saved with its soundtrack." : face ? "The face is tracked over the whole video, then each chunk is regenerated; nothing is saved until the end." : "Each clip is saved as it finishes, so a rerun with the same inputs resumes where it stopped."} You can close this page and come back.</p>
+      <p className="hint">{people ? "SAM tracks everyone over the whole video, then Qwen matches each person to a role." : mask ? "SAM tracks the whole video once, about a minute per 3 s of video." : color ? "Every frame goes through the filters, then the video is saved with its soundtrack." : face ? "The face is tracked over the whole video, then each chunk is regenerated; nothing is saved until the end." : "Each clip is saved as it finishes. Generating again starts over from the first clip."} You can close this page and come back.</p>
       <div className="row">
         <button className="secondary" onClick={onCancel}>Cancel</button>
         <button className="secondary" onClick={onReset}>Back</button>

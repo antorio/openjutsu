@@ -178,7 +178,8 @@ export function dropNoLipSync(graph: ApiGraph) {
 }
 
 // Every motion reference resize in a swap export, including One pass per person's pass 2. The Swap Plan's run name
-// (which picks the saved clips a rerun resumes from) does not know the size, so other sizes get their own run.
+// (the folder Context Loop saves the clips in, and checks when Loop Start resumes at a later clip) does not know the
+// size, so other sizes get their own run.
 export function setMotionSize(graph: ApiGraph, size: MotionSize) {
   const nodes = Object.values(graph).filter((node) => node.class_type === "ImageScaleToMaxDimension" && /motion reference/i.test(node._meta?.title ?? ""));
   if (!nodes.length) throw new Error("Expected a motion reference resize in the workflow.");
@@ -187,7 +188,7 @@ export function setMotionSize(graph: ApiGraph, size: MotionSize) {
   suffixRunName(graph, "motion_run_name", `_motion${size}`, "Run name for this motion reference size");
 }
 
-// Settings the Swap Plan's run name does not know get their own run, so a rerun never resumes from clips made without them.
+// Settings the Swap Plan's run name does not know get their own run, so a resume never continues from clips made without them.
 export function suffixRunName(graph: ApiGraph, id: string, suffix: string, title: string) {
   const plans = Object.values(graph).filter((node) => node.class_type === "MiniMaxH3ChainPlanModern");
   if (plans.length !== 1) throw new Error(`Expected one Production Plan node in the workflow, found ${plans.length}.`);
