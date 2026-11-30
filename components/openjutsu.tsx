@@ -1308,8 +1308,9 @@ function RunView({ run, job, progress, preview, resume, streamError, now, before
   photos: string[]; onMontage: ((tracks: string, labels: Label[]) => void) | null; frames: string; onRetry: (() => void) | null;
 }) {
   const status = job?.status ?? "queued";
-  // A resumed run numbers its clips from the one it started at, and knows how many the plan has.
-  const clip = progress?.clip ? progress.clip + (resume?.startClip ?? 1) - 1 : null;
+  // A resumed run numbers its clips from the one it started at, and knows how many the plan has. A run that can resume
+  // shows no clip number until the resume node has said where it started.
+  const clip = progress?.clip && (resume || !run.resumable) ? progress.clip + (resume?.startClip ?? 1) - 1 : null;
   const clips = resume?.clips ?? Math.max(run.clips, clip ?? 1);
   const people = run.kind === "people";
   const mask = run.kind === "mask" || run.kind === "fit" || people;
@@ -1388,7 +1389,7 @@ function RunView({ run, job, progress, preview, resume, streamError, now, before
       <div className="row">
         <h2>{status === "queued" ? `Queued${job?.queuePosition ? ` (#${job.queuePosition})` : ""}` : people ? "Finding people" : run.kind === "fit" ? "Checking the fit" : mask ? "Checking the mask" : color ? "Fixing the colours"
           : face ? (sampling ? `Chunk ${chunk} of up to ${run.clips}` : chunk ? "Pasting the face back" : "Tracking the face")
-          : clip ? `Clip ${clip} of ${!resume && (clips > 1 || run.kind === "montage") ? "about " : ""}${clips}` : status === "running" && !progress ? "Running" : "Preparing"}</h2>
+          : clip ? `Clip ${clip} of ${!resume && (clips > 1 || run.kind === "montage") ? "about " : ""}${clips}` : progress?.clip || (status === "running" && !progress) ? "Running" : "Preparing"}</h2>
         <span className="time">{elapsed(now - run.startedAt)}</span>
       </div>
       <div className="bar"><div style={{ width: `${Math.round(fraction * 100)}%` }} /></div>

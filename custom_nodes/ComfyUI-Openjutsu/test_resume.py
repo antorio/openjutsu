@@ -41,10 +41,15 @@ openjutsu = load("openjutsu_under_test", HERE)
 resume_point = sys.modules["openjutsu_under_test.resume"].resume_point
 
 
-def plan(run_name):
+# The generation fingerprint the app gives every chain job (lib/resume.ts): a digest of its graph and files.
+INPUTS = "openjutsu-inputs:" + "ab" * 32
+
+
+def plan(run_name, fingerprint=INPUTS):
     # Two clips of 5 frames, the second repeating 1 frame of the first: the plan of Context Loop's smoke test.
     shots = [{"id": "one", "prompt": "first", "length": 5, "seed": 1}, {"id": "two", "prompt": "second", "length": 5, "seed": 2}]
-    return chain._normalize_plan(json.dumps({"shots": shots}), run_name, 32, 32, 1, "video", "head", "disabled", "source_track", 1, 1, 2, 1, 30)
+    return chain._normalize_plan(json.dumps({"shots": shots}), run_name, 32, 32, 1, "video", "head", "disabled", "source_track", 1, 1, 2, 1, 30,
+                                 fingerprint)
 
 
 def audio(frames, changed=False):
@@ -89,7 +94,9 @@ def main():
         start, _, why = resume_point(chain, run, timeline(changed=True))
         assert start == 1 and why.startswith("the saved clips do not fit this run"), why
         assert resume_point(chain, plan("openjutsu_other_run"), timeline())[0] == 1
-        print("resume point: another soundtrack or run name starts over")
+        start, _, why = resume_point(chain, plan("openjutsu_resume_test", INPUTS.replace("ab", "cd")), timeline())
+        assert start == 1 and "generation_fingerprint" in why, why
+        print("resume point: another soundtrack, run name or generation fingerprint starts over")
 
         save(run, 2)
         start, _, why = resume_point(chain, run, timeline())

@@ -101,12 +101,20 @@ Daftar `JOB_KINDS` ada di `lib/comfy.ts:47`.
   - mengganti file UNET, encoder teks H3, dan VAE;
   - mengganti node berjudul "DMAD LoRA" dengan rantai berisi 0–4 LoRA;
   - kalau Spectrum dipilih, menyisipkan `SpectrumApplyMiniMaxH3` di depan setiap guider.
-- **Resume.** Context Loop menyimpan setiap klip yang selesai, tetapi **app ini tidak pernah melanjutkan run** **[V]**.
-  - Loop Start di `simple.api.json` memakai `start_clip: 1`, dan tidak ada kode app yang mengubahnya. Saya cek dengan grep `start_clip` di `lib/`, `app/`, dan `components/`.
-  - `_initial_state` di `chain_nodes.py` hanya memuat checkpoint kalau `start_clip > 1`. Dengan `start_clip: 1`, run dimulai dari klip 1 dengan daftar segmen kosong.
-  - `docs/RUNS_AND_RECOVERY.md` Context Loop juga menyebut: untuk resume scene N, set `start_clip: N`.
-  - Jadi klaim README upstream ("Running the same inputs again resumes from the last finished clip") salah untuk app ini. Generate ulang selalu merender semua klip dari awal.
-  - Identitas run di bawah ini hanya menentukan folder checkpoint, dan baru dipakai kalau Loop Start di-set ke klip berikutnya secara manual:
+- **Resume.** Context Loop menyimpan setiap klip yang selesai di folder run name-nya, tetapi Loop Start hanya melanjutkan kalau `start_clip` lebih dari 1 **[V]**.
+  - `_initial_state` di `chain_nodes.py` memuat checkpoint hanya kalau `start_clip > 1`. `docs/RUNS_AND_RECOVERY.md` Context Loop menyebut hal yang sama: untuk resume scene N, set `start_clip: N`.
+  - Sampai commit `afe0ade`, app selalu mengirim `start_clip: 1`. Jadi klaim README upstream ("Running the same inputs again resumes from the last finished clip") salah: generate ulang merender semua klip dari awal.
+  - Sejak commit `aaae289`, `custom_nodes/ComfyUI-Openjutsu` menambah node `OpenjutsuResumePoint`, dan `setup.sh` me-link folder itu ke `custom_nodes` ComfyUI.
+    - Node ini menerima plan dan source timeline yang sama dengan Loop Start, lalu menghitung klip yang tersimpan berurutan dari klip 1.
+    - Jawabannya klip tertinggi yang lolos `_preflight_chain` Context Loop dengan `start_clip` itu, yaitu cek yang sama yang dijalankan Loop Start: riwayat plan, file, hash checkpoint, dan soundtrack. Kalau tidak ada yang lolos, jawabannya 1. Kalau semua klip tersimpan, klip terakhir dibuat ulang.
+    - Node juga menyimpan jawabannya sebagai JSON kecil. App membacanya, supaya progres menomori klip dari titik mulai dan tahu jumlah klip yang pasti.
+  - App memasang node itu ke `start_clip` hanya kalau ComfyUI mendaftarkannya (`/object_info/OpenjutsuResumePoint`). Tanpa node itu, perilakunya sama seperti dulu.
+  - Setiap job chain kini diberi akhiran run name dan `generation_fingerprint` dari digest SHA-256 seluruh graph ditambah file yang diunggah, berurutan (`lib/resume.ts`). Jadi resume tidak pernah memakai klip dari input lain, misalnya margin mask atau soundtrack yang berbeda. Ini sekaligus menutup masalah #11 dan #27.
+  - **[V]** CI Linux (run 46373590836, ComfyUI v0.43.2, Context Loop `43afeff`, CPU): klip 1 disimpan dengan Segment Save asli, node menjawab klip 2, dan Loop Start menerimanya (`resumed_from` 1). Soundtrack atau run name lain membuat run mulai lagi dari klip 1. Kalau semua klip tersimpan, jawabannya klip terakhir.
+  - **[V]** Dari `execution.py`: ComfyUI menerima link INT ke input widget `start_clip`. Yang dicek hanya tipenya, tanpa cek min/max.
+  - **[B]** Belum dicoba dengan H3 sungguhan di GPU.
+  - **[B]** Run name Swap Plan ikut menghash teks deskripsi Qwen (foto dan orang di video). Kalau Qwen menulis teks yang sedikit berbeda di run berikutnya, run name berubah, dan run mulai dari klip 1. Belum dicek apakah teksnya identik di run berulang.
+  - Identitas run bawaan pack (sebelum akhiran dari app):
   - `run_hash` di pack oneclick-swap: SHA-1 dari frame sampel (setiap frame ke-24, setiap piksel ke-32, rata-rata kanal warna), foto, dan settings. Audio tidak ikut **[V]**, saya baca fungsinya.
   - App menambahkan akhiran untuk ukuran motion ref (`_motion768`) dan untuk komponen model non-default (`_model<fnv1a>`).
   - Hash ini lemah. Video berbeda bisa mendapat hash yang sama. PR #27 dan #11 menyatakan hal ini disertai bukti **[B]**, dan cara kerja fungsinya mendukung klaim itu **[S]**.

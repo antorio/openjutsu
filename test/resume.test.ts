@@ -36,9 +36,12 @@ test("a chain's run name names its whole graph and its files, in order", async (
     const graph = load("simple");
     change(graph);
     await nameRunByInputs(graph, files);
-    assert.deepEqual(only(graph, "MiniMaxH3ChainPlanModern").inputs.run_name, ["inputs_run_name", 0]);
+    const plan = only(graph, "MiniMaxH3ChainPlanModern").inputs;
+    assert.deepEqual(plan.run_name, ["inputs_run_name", 0]);
     assert.deepEqual(graph.inputs_run_name.inputs.string_a, ["11", 3]);
-    return String(graph.inputs_run_name.inputs.string_b);
+    const name = String(graph.inputs_run_name.inputs.string_b);
+    assert.match(String(plan.generation_fingerprint), new RegExp(`^openjutsu-inputs:${name.slice(1)}[0-9a-f]{52}$`));
+    return name;
   };
   const base = await named(() => {});
   assert.match(base, /^_[0-9a-f]{12}$/);
