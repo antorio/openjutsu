@@ -429,7 +429,11 @@ File buatan saya sudah saya perbaiki supaya sesuai tabel ini: komentar di `scrip
 
 - **[V]** Lokal: 150 tes app lulus, plus 7 kasus pilihan track. Tesnya mencakup rencana window, graph per window, batas panjang, alur job lewat fake proxy, dan setup check.
 - **[V]** Browser dengan backend palsu: pilihan model, pengaturan Wan, peringatan foto kecil, progres "Window 2 of 3", dan layout mobile.
-- **[B]** CI Linux akan menjalankan node Main Person Mask dengan ComfyUI dan pack H3 asli, lalu meminta ComfyUI memvalidasi graph Wan 2 window (POST `/prompt`). Hasilnya dicatat di sini setelah run.
+- **[V]** CI Linux run 46395978939 (ComfyUI v0.43.2, CPU) hijau:
+  - comfyui_controlnet_aux `c2655d2` ter-import;
+  - node Main Person Mask jalan dengan ComfyUI dan pack H3 asli: orang yang ditemukan lagi ikut ter-mask, orang di sebelahnya tidak;
+  - setup check mode Wan menemukan semua node;
+  - ComfyUI menerima graph Wan 2 window persis seperti yang dibangun app (`POST /prompt` menjawab `node_errors: {}`). Artinya setiap node, nama input, tipe link, dan nilai lolos validasi ComfyUI. Model besar di CI hanya file kosong pengganti, jadi job-nya sendiri tidak dijalankan.
 - **[B]** Belum dijalankan di GPU: kecepatan dan RAM di L4, dan kualitas dibanding H3. Belum diketahui juga apakah LoRA bekerja di file int8_convrot Wan seperti di H3.
 
 ## 9. Kalau mau memodifikasi, menambah, atau menggabungkan dengan app lain
